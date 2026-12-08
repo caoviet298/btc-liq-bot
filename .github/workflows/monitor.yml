@@ -1,9 +1,11 @@
 name: BTC Liquidation & CHoCH Monitor
 
 on:
-  schedule:
-    - cron: '*/15 * * * *'
   workflow_dispatch:
+
+concurrency:
+  group: btc-liq-bot
+  cancel-in-progress: false
 
 permissions:
   contents: write
