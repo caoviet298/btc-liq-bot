@@ -1,5 +1,26 @@
 {
-  "last_update_id": 0,
-  "next_id": 1,
-  "zones": []
+  "last_update_id": 179775930,
+  "next_id": 3,
+  "zones": [
+    {
+      "id": 1,
+      "side": "long",
+      "low": 44800.0,
+      "high": 45500.0,
+      "tf": "4H",
+      "status": "WAITING",
+      "swept_at": null,
+      "choch_level": null
+    },
+    {
+      "id": 2,
+      "side": "short",
+      "low": 48800.0,
+      "high": 49050.0,
+      "tf": "4H",
+      "status": "WAITING",
+      "swept_at": null,
+      "choch_level": null
+    }
+  ]
 }
