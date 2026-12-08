@@ -1,5 +1,5 @@
 {
-  "last_update_id": 179775935,
+  "last_update_id": 179775936,
   "next_id": 6,
   "zones": [
     {
@@ -42,18 +42,6 @@
       "poi_level": 41689.5,
       "low": 41606.1,
       "high": 41772.9,
-      "tf": "4H",
-      "note": "",
-      "status": "WAITING",
-      "swept_at": null,
-      "choch_level": null
-    },
-    {
-      "id": 5,
-      "kind": "LIQ",
-      "side": "long",
-      "low": 4600.0,
-      "high": 45600.0,
       "tf": "4H",
       "note": "",
       "status": "WAITING",
