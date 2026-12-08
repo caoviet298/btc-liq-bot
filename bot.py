@@ -1,12 +1,38 @@
 import json
 import os
+import socket
 import time
 import requests
+import urllib3.util.connection as urllib3_cn
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
+
+# Ép dùng IPv4 để tránh lỗi SSL handshake bị ngắt trên GitHub Actions
+urllib3_cn.allowed_gai_family = lambda: socket.AF_INET
 
 TOKEN = os.environ["TELEGRAM_TOKEN"]
 CHAT_ID = str(os.environ["TELEGRAM_CHAT_ID"])
 STATE_FILE = "state.json"
 TG_API = f"https://api.telegram.org/bot{TOKEN}"
+
+
+def build_session():
+    session = requests.Session()
+    retry = Retry(
+        total=3,
+        connect=3,
+        read=3,
+        backoff_factor=1.5,
+        status_forcelist=[429, 500, 502, 503, 504],
+        allowed_methods=["GET", "POST"],
+    )
+    adapter = HTTPAdapter(max_retries=retry)
+    session.mount("https://", adapter)
+    session.mount("http://", adapter)
+    return session
+
+
+SESSION = build_session()
 
 
 def load_state():
@@ -22,21 +48,31 @@ def save_state(state):
 
 
 def send_tg(text):
-    requests.post(
-        f"{TG_API}/sendMessage",
-        json={"chat_id": CHAT_ID, "text": text, "parse_mode": "HTML"},
-        timeout=15,
-    )
+    for attempt in range(1, 4):
+        try:
+            r = SESSION.post(
+                f"{TG_API}/sendMessage",
+                json={"chat_id": CHAT_ID, "text": text, "parse_mode": "HTML"},
+                timeout=20,
+            )
+            if r.status_code == 200:
+                time.sleep(0.3)
+                return True
+            print(f"[Telegram] HTTP {r.status_code}: {r.text}")
+        except requests.RequestException as e:
+            print(f"[Telegram] Lỗi gửi tin (lần {attempt}/3): {e}")
+        time.sleep(1.5 * attempt)
+    return False
 
 
 def fetch_candles_15m(limit=60):
     """Lấy nến BTC 15m, tự động fallback nếu server GitHub bị chặn IP Binance."""
     # 1. Binance Futures
     try:
-        r = requests.get(
+        r = SESSION.get(
             "https://fapi.binance.com/fapi/v1/klines",
             params={"symbol": "BTCUSDT", "interval": "15m", "limit": limit},
-            timeout=10,
+            timeout=15,
         )
         if r.status_code == 200:
             return [
@@ -49,14 +85,14 @@ def fetch_candles_15m(limit=60):
                 }
                 for k in r.json()
             ]
-    except Exception:
-        pass
+    except Exception as e:
+        print(f"[Market] Binance Futures fallback: {e}")
 
-    # 2. Hyperliquid BTC Perp (không chặn IP Mỹ)
+    # 2. Hyperliquid BTC Perp
     try:
         now_ms = int(time.time() * 1000)
         start_ms = now_ms - limit * 15 * 60 * 1000
-        r = requests.post(
+        r = SESSION.post(
             "https://api.hyperliquid.xyz/info",
             json={
                 "type": "candleSnapshot",
@@ -67,7 +103,7 @@ def fetch_candles_15m(limit=60):
                     "endTime": now_ms,
                 },
             },
-            timeout=10,
+            timeout=15,
         )
         if r.status_code == 200 and r.json():
             return [
@@ -80,14 +116,14 @@ def fetch_candles_15m(limit=60):
                 }
                 for k in r.json()
             ]
-    except Exception:
-        pass
+    except Exception as e:
+        print(f"[Market] Hyperliquid fallback: {e}")
 
-    # 3. Binance Market Data Vision (Mirror toàn cầu)
-    r = requests.get(
+    # 3. Binance Market Data Vision
+    r = SESSION.get(
         "https://data-api.binance.vision/api/v3/klines",
         params={"symbol": "BTCUSDT", "interval": "15m", "limit": limit},
-        timeout=10,
+        timeout=15,
     )
     r.raise_for_status()
     return [
@@ -121,15 +157,22 @@ def format_tf_badge(tf):
 
 def process_telegram_commands(state):
     """Đọc các lệnh mới bạn nhắn trên Telegram và cập nhật danh sách vùng."""
-    r = requests.get(
-        f"{TG_API}/getUpdates",
-        params={"offset": state["last_update_id"] + 1, "timeout": 5},
-        timeout=15,
-    )
-    if r.status_code != 200:
+    try:
+        r = SESSION.get(
+            f"{TG_API}/getUpdates",
+            params={"offset": state["last_update_id"] + 1, "timeout": 5},
+            timeout=20,
+        )
+        if r.status_code != 200:
+            print(f"[Telegram] getUpdates HTTP {r.status_code}: {r.text}")
+            return
+    except requests.RequestException as e:
+        print(f"[Telegram] Lỗi getUpdates: {e}")
         return
 
     updates = r.json().get("result", [])
+    print(f"[Telegram] Nhận {len(updates)} tin nhắn mới.")
+
     for upd in updates:
         state["last_update_id"] = upd["update_id"]
         msg = upd.get("message") or {}
@@ -188,7 +231,9 @@ def process_telegram_commands(state):
             state["next_id"] += 1
             state["zones"].append(zone)
 
-            direction_txt = "Canh đảo chiều SHORT 📉" if side == "short" else "Canh đảo chiều LONG 📈"
+            direction_txt = (
+                "Canh đảo chiều SHORT 📉" if side == "short" else "Canh đảo chiều LONG 📈"
+            )
             send_tg(
                 f"✅ Đã thêm vùng <b>#{zone['id']}</b> [{format_tf_badge(tf)}]\n"
                 f"• Vùng giá: <b>{low:,.1f} – {high:,.1f}</b>\n"
@@ -206,7 +251,9 @@ def process_telegram_commands(state):
             }
             lines = ["📋 <b>DANH SÁCH LIQUIDATION ZONE</b>\n"]
             for z in state["zones"]:
-                choch_txt = f" | Mốc CHoCH: {z['choch_level']:,.1f}" if z["choch_level"] else ""
+                choch_txt = (
+                    f" | Mốc CHoCH: {z['choch_level']:,.1f}" if z["choch_level"] else ""
+                )
                 lines.append(
                     f"<b>#{z['id']}</b> [{format_tf_badge(z['tf'])}] {z['side'].upper()}\n"
                     f"   Vùng: {z['low']:,.1f} – {z['high']:,.1f}\n"
@@ -267,7 +314,7 @@ def check_market(state):
                     swept, sweep_time = True, last_closed["time"]
                 elif live_candle["high"] >= z["low"]:
                     swept, sweep_time = True, live_candle["time"]
-            else:  # long
+            else:
                 if last_closed["low"] <= z["high"]:
                     swept, sweep_time = True, last_closed["time"]
                 elif live_candle["low"] <= z["high"]:
@@ -297,7 +344,6 @@ def check_market(state):
 
         # TẦNG 2: Đã quét vùng -> Kiểm tra nến 15m đóng cửa tạo CHoCH
         if z["status"] == "SWEPT":
-            # Cập nhật mốc CHoCH sát hơn nếu hình thành swing mới chặt hơn sau khi quét
             if z["side"] == "short" and swing_lows:
                 latest_sl = swing_lows[-1][2]
                 if z["choch_level"] is None or latest_sl > z["choch_level"]:
