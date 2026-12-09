@@ -1,5 +1,5 @@
 {
-  "last_update_id": 179775945,
+  "last_update_id": 179775946,
   "next_id": 7,
   "zones": [
     {
@@ -48,9 +48,9 @@
       "note": "",
       "status": "SWEPT",
       "swept_at": 1796811300000,
-      "choch_level": 48418.0,
-      "ref_extreme": 49890.0,
-      "ref_extreme_time": 1796823000000
+      "choch_level": 49356.0,
+      "ref_extreme": 50265.0,
+      "ref_extreme_time": 1796826600000
     }
   ]
 }
