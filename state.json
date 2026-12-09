@@ -48,7 +48,9 @@
       "note": "",
       "status": "SWEPT",
       "swept_at": 1796811300000,
-      "choch_level": 48418.0
+      "choch_level": 48418.0,
+      "ref_extreme": 49523.0,
+      "ref_extreme_time": 1796819400000
     }
   ]
 }
