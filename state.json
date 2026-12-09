@@ -46,9 +46,9 @@
       "high": 50000.0,
       "tf": "4H",
       "note": "",
-      "status": "WAITING",
-      "swept_at": null,
-      "choch_level": null
+      "status": "SWEPT",
+      "swept_at": 1796811300000,
+      "choch_level": 47963.0
     }
   ]
 }
