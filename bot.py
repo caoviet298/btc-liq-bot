@@ -72,7 +72,7 @@ def send_tg(text):
     return False
 
 
-def fetch_candles_15m(limit=60):
+def fetch_candles_15m(limit=120):
     """Lấy nến BTC 15m, tự động fallback nếu server GitHub bị chặn IP Binance."""
     # 1. Binance Futures
     try:
@@ -146,7 +146,7 @@ def fetch_candles_15m(limit=60):
 
 
 def find_swings(candles, n=2):
-    """Xác định Swing High / Swing Low trên khung 15m bằng Fractal (n=2)."""
+    """Xác định Swing High / Swing Low ban đầu trên khung 15m bằng Fractal (n=2)."""
     swing_highs, swing_lows = [], []
     for i in range(n, len(candles) - n):
         window_h = [candles[j]["high"] for j in range(i - n, i + n + 1)]
@@ -156,6 +156,97 @@ def find_swings(candles, n=2):
         if candles[i]["low"] == min(window_l):
             swing_lows.append((i, candles[i]["time"], candles[i]["low"]))
     return swing_highs, swing_lows
+
+
+def find_pullback_lows(candles, start_idx, end_idx):
+    """Tìm các đáy hồi (swing low 3 nến) nằm giữa đỉnh cũ và đỉnh mới."""
+    lows = []
+    for k in range(max(1, start_idx + 1), min(len(candles) - 1, end_idx)):
+        l_prev = candles[k - 1]["low"]
+        l_curr = candles[k]["low"]
+        l_next = candles[k + 1]["low"]
+        if l_curr <= l_prev and l_curr <= l_next and (l_curr < l_prev or l_curr < l_next):
+            lows.append(l_curr)
+    return lows
+
+
+def find_pullback_highs(candles, start_idx, end_idx):
+    """Tìm các đỉnh hồi (swing high 3 nến) nằm giữa đáy cũ và đáy mới."""
+    highs = []
+    for k in range(max(1, start_idx + 1), min(len(candles) - 1, end_idx)):
+        h_prev = candles[k - 1]["high"]
+        h_curr = candles[k]["high"]
+        h_next = candles[k + 1]["high"]
+        if h_curr >= h_prev and h_curr >= h_next and (h_curr > h_prev or h_curr > h_next):
+            highs.append(h_curr)
+    return highs
+
+
+def update_smc_structure(z, closed_candles, live_candle):
+    """
+    Cập nhật mốc CHoCH theo đúng chuẩn SMC:
+    - SHORT: Chỉ dời mốc CHoCH khi nến 15m đóng cửa tạo ĐỈNH MỚI (high > ref_extreme)
+      và có đáy hồi (pullback low) nằm giữa đỉnh cũ và đỉnh mới.
+    - LONG: Chỉ dời mốc CHoCH khi nến 15m đóng cửa tạo ĐÁY MỚI (low < ref_extreme)
+      và có đỉnh hồi (pullback high) nằm giữa đáy cũ và đáy mới.
+    """
+    old_choch = z.get("choch_level")
+    side = z["side"]
+
+    # Tương thích ngược với các vùng SWEPT đã lưu từ bản code cũ
+    if z.get("ref_extreme") is None or z.get("ref_extreme_time") is None:
+        swept_at = z.get("swept_at") or 0
+        start_candles = [c for c in closed_candles if c["time"] >= swept_at]
+        if start_candles:
+            first_c = start_candles[0]
+            z["ref_extreme"] = first_c["high"] if side == "short" else first_c["low"]
+            z["ref_extreme_time"] = first_c["time"]
+        else:
+            z["ref_extreme"] = live_candle["high"] if side == "short" else live_candle["low"]
+            z["ref_extreme_time"] = live_candle["time"]
+            return False, old_choch
+
+    # Nếu ref_extreme_time đang nằm ở cây nến live chưa đóng -> chờ đóng nến
+    if z["ref_extreme_time"] > closed_candles[-1]["time"]:
+        return False, old_choch
+
+    time_to_idx = {c["time"]: i for i, c in enumerate(closed_candles)}
+    ref_idx = time_to_idx.get(z["ref_extreme_time"], -1)
+    start_scan = 0 if ref_idx == -1 else ref_idx
+
+    for i in range(start_scan, len(closed_candles)):
+        c = closed_candles[i]
+
+        if c["time"] == z["ref_extreme_time"]:
+            # Cập nhật lại râu cao/thấp nhất khi nến sweep vừa chuyển từ live sang closed
+            if side == "short" and c["high"] > z["ref_extreme"]:
+                z["ref_extreme"] = c["high"]
+            elif side == "long" and c["low"] < z["ref_extreme"]:
+                z["ref_extreme"] = c["low"]
+            ref_idx = i
+            continue
+
+        if c["time"] < z["ref_extreme_time"]:
+            continue
+
+        if side == "short" and c["high"] > z["ref_extreme"]:
+            pullbacks = find_pullback_lows(closed_candles, ref_idx, i)
+            if pullbacks:
+                z["choch_level"] = min(pullbacks)
+            z["ref_extreme"] = c["high"]
+            z["ref_extreme_time"] = c["time"]
+            ref_idx = i
+
+        elif side == "long" and c["low"] < z["ref_extreme"]:
+            pullbacks = find_pullback_highs(closed_candles, ref_idx, i)
+            if pullbacks:
+                z["choch_level"] = max(pullbacks)
+            z["ref_extreme"] = c["low"]
+            z["ref_extreme_time"] = c["time"]
+            ref_idx = i
+
+    changed = z.get("choch_level") != old_choch and z.get("choch_level") is not None
+    return changed, old_choch
 
 
 def format_badge(z):
@@ -272,6 +363,8 @@ def process_telegram_commands(state):
                 "status": "WAITING",
                 "swept_at": None,
                 "choch_level": None,
+                "ref_extreme": None,
+                "ref_extreme_time": None,
             }
             state["next_id"] += 1
             state["zones"].append(zone)
@@ -289,8 +382,8 @@ def process_telegram_commands(state):
             if len(parts) < 3:
                 send_tg(
                     "⚠️ Sai cú pháp. Ví dụ:\n"
-                    "<code>/poi high 55000 4H swing high</code>\n"
-                    "<code>/poi low 41580 Weekly</code>"
+                    "<code>/poi high 55029.4</code>\n"
+                    "<code>/poi low 41689.5</code>"
                 )
                 continue
 
@@ -339,6 +432,8 @@ def process_telegram_commands(state):
                 "status": "WAITING",
                 "swept_at": None,
                 "choch_level": None,
+                "ref_extreme": None,
+                "ref_extreme_time": None,
             }
             state["next_id"] += 1
             state["zones"].append(zone)
@@ -367,16 +462,24 @@ def process_telegram_commands(state):
             liq_zones = [z for z in state["zones"] if z.get("kind", "LIQ") == "LIQ"]
             poi_zones = [z for z in state["zones"] if z.get("kind") == "POI"]
 
+            def format_extra(z):
+                parts_txt = []
+                if z["status"] == "SWEPT" and z.get("ref_extreme") is not None:
+                    ext_label = "Đỉnh 15m" if z["side"] == "short" else "Đáy 15m"
+                    parts_txt.append(f"{ext_label}: {z['ref_extreme']:,.1f}")
+                if z.get("choch_level") is not None:
+                    parts_txt.append(f"CHoCH: {z['choch_level']:,.1f}")
+                return (" | " + " | ".join(parts_txt)) if parts_txt else ""
+
             lines = []
             if liq_zones:
                 lines.append("📋 <b>LIQUIDATION ZONES</b>")
                 for z in liq_zones:
                     inv_lv = get_invalidation_level(z)
-                    choch_txt = f" | CHoCH: {z['choch_level']:,.1f}" if z.get("choch_level") else ""
                     lines.append(
                         f"<b>#{z['id']}</b> [{format_badge(z)}] {z['side'].upper()}\n"
                         f"   Vùng: {z['low']:,.1f} – {z['high']:,.1f} (Hủy: {inv_lv:,.1f})\n"
-                        f"   {status_map.get(z['status'], z['status'])}{choch_txt}"
+                        f"   {status_map.get(z['status'], z['status'])}{format_extra(z)}"
                     )
 
             if poi_zones:
@@ -386,11 +489,10 @@ def process_telegram_commands(state):
                 for z in poi_zones:
                     inv_lv = get_invalidation_level(z)
                     note_txt = f" — <i>{html.escape(z['note'])}</i>" if z.get("note") else ""
-                    choch_txt = f" | CHoCH: {z['choch_level']:,.1f}" if z.get("choch_level") else ""
                     lines.append(
                         f"<b>#{z['id']}</b> [{format_badge(z)}]{note_txt}\n"
                         f"   Mốc: {format_price_range(z)} (Hủy: {inv_lv:,.1f})\n"
-                        f"   {status_map.get(z['status'], z['status'])}{choch_txt}"
+                        f"   {status_map.get(z['status'], z['status'])}{format_extra(z)}"
                     )
 
             send_tg("\n".join(lines))
@@ -421,10 +523,10 @@ def process_telegram_commands(state):
 
         elif cmd in ("/start", "/help"):
             send_tg(
-                "🤖 <b>BTC Liquidation + 4H POI + 15m CHoCH Bot</b>\n\n"
+                "🤖 <b>BTC Liquidation + 4H POI + 15m CHoCH (SMC) Bot</b>\n\n"
                 "• Thêm Liq Zone: <code>/add short 48800 49050 4h+15m</code>\n"
-                "• Lưu 4H Swing High: <code>/poi high 55000 ghi chú</code>\n"
-                "• Lưu 4H Swing Low: <code>/poi low 41580 Weekly</code>\n"
+                "• Lưu 4H Swing High: <code>/poi high 55029.4</code>\n"
+                "• Lưu 4H Swing Low: <code>/poi low 41689.5</code>\n"
                 "• Xem danh sách: <code>/list</code>\n"
                 "• Xóa 1 mục: <code>/del 1</code>\n"
                 "• Xóa nhanh: <code>/clear liq</code> | <code>/clear poi</code> | <code>/clear</code>"
@@ -432,12 +534,12 @@ def process_telegram_commands(state):
 
 
 def check_market(state):
-    """Quét nến 15m kiểm tra Auto-Invalidation, Sweep và tín hiệu CHoCH."""
+    """Quét nến 15m kiểm tra Auto-Invalidation, Sweep và tín hiệu CHoCH chuẩn SMC."""
     active_zones = [z for z in state["zones"] if z["status"] in ("WAITING", "SWEPT")]
     if not active_zones:
         return
 
-    candles = fetch_candles_15m(limit=60)
+    candles = fetch_candles_15m(limit=120)
     closed_candles = candles[:-1]
     live_candle = candles[-1]
     last_closed = closed_candles[-1]
@@ -471,22 +573,25 @@ def check_market(state):
         # TẦNG 1: Kiểm tra giá quét vào vùng Liquidation Zone hoặc 4H POI
         if z["status"] == "WAITING":
             swept = False
-            sweep_time = live_candle["time"]
+            sweep_candle = live_candle
 
             if z["side"] == "short":
                 if last_closed["high"] >= z["low"]:
-                    swept, sweep_time = True, last_closed["time"]
+                    swept, sweep_candle = True, last_closed
                 elif live_candle["high"] >= z["low"]:
-                    swept, sweep_time = True, live_candle["time"]
+                    swept, sweep_candle = True, live_candle
             else:
                 if last_closed["low"] <= z["high"]:
-                    swept, sweep_time = True, last_closed["time"]
+                    swept, sweep_candle = True, last_closed
                 elif live_candle["low"] <= z["high"]:
-                    swept, sweep_time = True, live_candle["time"]
+                    swept, sweep_candle = True, live_candle
 
             if swept:
                 z["status"] = "SWEPT"
-                z["swept_at"] = sweep_time
+                z["swept_at"] = sweep_candle["time"]
+                z["ref_extreme"] = sweep_candle["high"] if z["side"] == "short" else sweep_candle["low"]
+                z["ref_extreme_time"] = sweep_candle["time"]
+
                 if z["side"] == "short" and swing_lows:
                     z["choch_level"] = swing_lows[-1][2]
                 elif z["side"] == "long" and swing_highs:
@@ -494,7 +599,7 @@ def check_market(state):
 
                 choch_info = (
                     f"Nến 15m đóng {'dưới' if z['side'] == 'short' else 'trên'} <b>{z['choch_level']:,.1f}</b>"
-                    if z["choch_level"]
+                    if z.get("choch_level") is not None
                     else "Đang chờ hình thành swing 15m"
                 )
                 pois = find_nearby_pois(z, state["zones"])
@@ -510,18 +615,18 @@ def check_market(state):
                     f"• Tự hủy nếu đóng 15m {'trên' if z['side'] == 'short' else 'dưới'}: <b>{inv_lv:,.1f}</b>"
                 )
 
-        # TẦNG 2: Đã quét vùng -> Kiểm tra nến 15m đóng cửa tạo CHoCH
+        # TẦNG 2: Đã quét vùng -> Cập nhật CHoCH theo đỉnh/đáy mới và kiểm tra xác nhận CHoCH 15m
         if z["status"] == "SWEPT":
-            if z["side"] == "short" and swing_lows:
-                latest_sl = swing_lows[-1][2]
-                if z["choch_level"] is None or latest_sl > z["choch_level"]:
-                    z["choch_level"] = latest_sl
+            choch_changed, old_choch = update_smc_structure(z, closed_candles, live_candle)
 
+            confirmed = False
+            if z["side"] == "short":
                 if (
-                    z["choch_level"] is not None
-                    and last_closed["time"] >= z["swept_at"]
+                    z.get("choch_level") is not None
+                    and last_closed["time"] >= (z.get("swept_at") or 0)
                     and last_closed["close"] < z["choch_level"]
                 ):
+                    confirmed = True
                     z["status"] = "CONFIRMED"
                     pois = find_nearby_pois(z, state["zones"])
                     poi_line = f"\n• 🎯 Hợp lưu gần POI: {', '.join(pois)}" if pois else ""
@@ -529,21 +634,19 @@ def check_market(state):
                         f"🚨 <b>XÁC NHẬN CHoCH 15M — TÍN HIỆU SHORT 📉</b>\n"
                         f"• Nguồn: <b>{label} #{z['id']}</b> [{badge}]{note_line}\n"
                         f"• Vùng canh: <b>{format_price_range(z)}</b>{poi_line}\n"
+                        f"• Đỉnh 15m gần nhất: <b>{z['ref_extreme']:,.1f}</b>\n"
                         f"• Phá vỡ Swing Low 15m: <b>{z['choch_level']:,.1f}</b>\n"
                         f"• Giá đóng nến 15m: <b>{last_closed['close']:,.1f}</b>\n"
                         f"👉 Mở chart kiểm tra cấu trúc và quản lý vốn trước khi vào lệnh."
                     )
 
-            elif z["side"] == "long" and swing_highs:
-                latest_sh = swing_highs[-1][2]
-                if z["choch_level"] is None or latest_sh < z["choch_level"]:
-                    z["choch_level"] = latest_sh
-
+            elif z["side"] == "long":
                 if (
-                    z["choch_level"] is not None
-                    and last_closed["time"] >= z["swept_at"]
+                    z.get("choch_level") is not None
+                    and last_closed["time"] >= (z.get("swept_at") or 0)
                     and last_closed["close"] > z["choch_level"]
                 ):
+                    confirmed = True
                     z["status"] = "CONFIRMED"
                     pois = find_nearby_pois(z, state["zones"])
                     poi_line = f"\n• 🎯 Hợp lưu gần POI: {', '.join(pois)}" if pois else ""
@@ -551,10 +654,25 @@ def check_market(state):
                         f"🚨 <b>XÁC NHẬN CHoCH 15M — TÍN HIỆU LONG 📈</b>\n"
                         f"• Nguồn: <b>{label} #{z['id']}</b> [{badge}]{note_line}\n"
                         f"• Vùng canh: <b>{format_price_range(z)}</b>{poi_line}\n"
+                        f"• Đáy 15m gần nhất: <b>{z['ref_extreme']:,.1f}</b>\n"
                         f"• Phá vỡ Swing High 15m: <b>{z['choch_level']:,.1f}</b>\n"
                         f"• Giá đóng nến 15m: <b>{last_closed['close']:,.1f}</b>\n"
                         f"👉 Mở chart kiểm tra cấu trúc và quản lý vốn trước khi vào lệnh."
                     )
+
+            # Nếu chưa xác nhận đảo chiều nhưng mốc CHoCH vừa dời do có đỉnh/đáy mới -> nhắn báo
+            if choch_changed and not confirmed:
+                ext_label = "Đỉnh 15m mới" if z["side"] == "short" else "Đáy 15m mới"
+                old_txt = f"{old_choch:,.1f}" if old_choch is not None else "Chưa có"
+                cond_txt = "dưới" if z["side"] == "short" else "trên"
+                dir_txt = "SHORT 📉" if z["side"] == "short" else "LONG 📈"
+                send_tg(
+                    f"🔄 <b>CẬP NHẬT MỐC CHoCH 15M — {label} #{z['id']}</b>\n"
+                    f"• Phân loại: <b>{badge}</b>{note_line}\n"
+                    f"• {ext_label}: <b>{z['ref_extreme']:,.1f}</b>\n"
+                    f"• Mốc CHoCH: <b>{old_txt} ➔ {z['choch_level']:,.1f}</b>\n"
+                    f"• Chờ nến 15m đóng {cond_txt} <b>{z['choch_level']:,.1f}</b> để xác nhận {dir_txt}"
+                )
 
 
 if __name__ == "__main__":
