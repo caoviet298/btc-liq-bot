@@ -46,7 +46,7 @@
       "high": 50000.0,
       "tf": "4H",
       "note": "",
-      "status": "SWEPT",
+      "status": "INVALIDATED",
       "swept_at": 1796811300000,
       "choch_level": 49356.0,
       "ref_extreme": 50265.0,
