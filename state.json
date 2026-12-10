@@ -1,6 +1,6 @@
 {
-  "last_update_id": 179775947,
-  "next_id": 7,
+  "last_update_id": 179775950,
+  "next_id": 10,
   "zones": [
     {
       "id": 1,
@@ -51,6 +51,48 @@
       "choch_level": 49356.0,
       "ref_extreme": 50265.0,
       "ref_extreme_time": 1796826600000
+    },
+    {
+      "id": 7,
+      "kind": "LIQ",
+      "side": "short",
+      "low": 61400.0,
+      "high": 62950.0,
+      "tf": "4H",
+      "note": "",
+      "status": "WAITING",
+      "swept_at": null,
+      "choch_level": null,
+      "ref_extreme": null,
+      "ref_extreme_time": null
+    },
+    {
+      "id": 8,
+      "kind": "LIQ",
+      "side": "long",
+      "low": 44500.0,
+      "high": 46150.0,
+      "tf": "4H",
+      "note": "",
+      "status": "WAITING",
+      "swept_at": null,
+      "choch_level": null,
+      "ref_extreme": null,
+      "ref_extreme_time": null
+    },
+    {
+      "id": 9,
+      "kind": "LIQ",
+      "side": "short",
+      "low": 64600.0,
+      "high": 67800.0,
+      "tf": "4H",
+      "note": "",
+      "status": "WAITING",
+      "swept_at": null,
+      "choch_level": null,
+      "ref_extreme": null,
+      "ref_extreme_time": null
     }
   ]
 }
