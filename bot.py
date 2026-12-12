@@ -16,7 +16,7 @@ CHAT_ID = str(os.environ["TELEGRAM_CHAT_ID"])
 STATE_FILE = "state.json"
 TG_API = f"https://api.telegram.org/bot{TOKEN}"
 
-# --- CẤU HÌNH NGƯỠNG TỰ HỦY VÙNG & POI (có thể tự chỉnh) ---
+# --- CẤU HÌNH NGƯỠNG TỰ HỦY VÙNG & POI ---
 LIQ_INVALIDATION_PCT = 0.005   # 0.5% vượt mép ngoài (đóng nến 15m) -> Hủy Liquidation Zone
 POI_INVALIDATION_PCT = 0.010   # 1.0% vượt mép ngoài (đóng nến 15m) -> Hủy 4H POI
 POI_TOUCH_BUFFER_PCT = 0.002   # Biên chạm ±0.2% quanh mốc giá POI đơn
@@ -52,6 +52,17 @@ def load_state():
 def save_state(state):
     with open(STATE_FILE, "w", encoding="utf-8") as f:
         json.dump(state, f, indent=2, ensure_ascii=False)
+
+
+def cleanup_finished_liq_zones(state):
+    """Tự động xóa các Liquidation Zone đã xác nhận CHoCH hoặc đã phá vỡ/hủy vùng."""
+    state["zones"] = [
+        z for z in state["zones"]
+        if not (
+            z.get("kind", "LIQ") == "LIQ"
+            and z.get("status") in ("CONFIRMED", "INVALIDATED")
+        )
+    ]
 
 
 def send_tg(text):
@@ -159,7 +170,7 @@ def find_swings(candles, n=2):
 
 
 def find_pullback_lows(candles, start_idx, end_idx):
-    """Tìm các đáy hồi (swing low 3 nến) nằm giữa đỉnh cũ và đỉnh mới."""
+    """Tìm đáy hồi 3 nến chặt nằm giữa đỉnh cũ và đỉnh mới."""
     lows = []
     for k in range(max(1, start_idx + 1), min(len(candles) - 1, end_idx)):
         l_prev = candles[k - 1]["low"]
@@ -171,7 +182,7 @@ def find_pullback_lows(candles, start_idx, end_idx):
 
 
 def find_pullback_highs(candles, start_idx, end_idx):
-    """Tìm các đỉnh hồi (swing high 3 nến) nằm giữa đáy cũ và đáy mới."""
+    """Tìm đỉnh hồi 3 nến chặt nằm giữa đáy cũ và đáy mới."""
     highs = []
     for k in range(max(1, start_idx + 1), min(len(candles) - 1, end_idx)):
         h_prev = candles[k - 1]["high"]
@@ -184,16 +195,13 @@ def find_pullback_highs(candles, start_idx, end_idx):
 
 def update_smc_structure(z, closed_candles, live_candle):
     """
-    Cập nhật mốc CHoCH theo đúng chuẩn SMC:
-    - SHORT: Chỉ dời mốc CHoCH khi nến 15m đóng cửa tạo ĐỈNH MỚI (high > ref_extreme)
-      và có đáy hồi (pullback low) nằm giữa đỉnh cũ và đỉnh mới.
-    - LONG: Chỉ dời mốc CHoCH khi nến 15m đóng cửa tạo ĐÁY MỚI (low < ref_extreme)
-      và có đỉnh hồi (pullback high) nằm giữa đáy cũ và đáy mới.
+    Cập nhật mốc CHoCH theo chuẩn SMC với điều kiện đảo chiều 3 nến chặt:
+    - SHORT: Chỉ dời CHoCH lên đáy hồi 3 nến chặt sau khi có đỉnh 15m mới.
+    - LONG: Chỉ dời CHoCH xuống đỉnh hồi 3 nến chặt sau khi có đáy 15m mới.
     """
     old_choch = z.get("choch_level")
     side = z["side"]
 
-    # Tương thích ngược với các vùng SWEPT đã lưu từ bản code cũ
     if z.get("ref_extreme") is None or z.get("ref_extreme_time") is None:
         swept_at = z.get("swept_at") or 0
         start_candles = [c for c in closed_candles if c["time"] >= swept_at]
@@ -206,7 +214,6 @@ def update_smc_structure(z, closed_candles, live_candle):
             z["ref_extreme_time"] = live_candle["time"]
             return False, old_choch
 
-    # Nếu ref_extreme_time đang nằm ở cây nến live chưa đóng -> chờ đóng nến
     if z["ref_extreme_time"] > closed_candles[-1]["time"]:
         return False, old_choch
 
@@ -218,7 +225,6 @@ def update_smc_structure(z, closed_candles, live_candle):
         c = closed_candles[i]
 
         if c["time"] == z["ref_extreme_time"]:
-            # Cập nhật lại râu cao/thấp nhất khi nến sweep vừa chuyển từ live sang closed
             if side == "short" and c["high"] > z["ref_extreme"]:
                 z["ref_extreme"] = c["high"]
             elif side == "long" and c["low"] < z["ref_extreme"]:
@@ -232,7 +238,9 @@ def update_smc_structure(z, closed_candles, live_candle):
         if side == "short" and c["high"] > z["ref_extreme"]:
             pullbacks = find_pullback_lows(closed_candles, ref_idx, i)
             if pullbacks:
-                z["choch_level"] = min(pullbacks)
+                new_pb = min(pullbacks)
+                if z.get("choch_level") is None or new_pb > z["choch_level"]:
+                    z["choch_level"] = new_pb
             z["ref_extreme"] = c["high"]
             z["ref_extreme_time"] = c["time"]
             ref_idx = i
@@ -240,7 +248,9 @@ def update_smc_structure(z, closed_candles, live_candle):
         elif side == "long" and c["low"] < z["ref_extreme"]:
             pullbacks = find_pullback_highs(closed_candles, ref_idx, i)
             if pullbacks:
-                z["choch_level"] = max(pullbacks)
+                new_pb = max(pullbacks)
+                if z.get("choch_level") is None or new_pb < z["choch_level"]:
+                    z["choch_level"] = new_pb
             z["ref_extreme"] = c["low"]
             z["ref_extreme_time"] = c["time"]
             ref_idx = i
@@ -324,7 +334,7 @@ def process_telegram_commands(state):
             if len(parts) < 3:
                 send_tg(
                     "⚠️ Sai cú pháp. Ví dụ:\n"
-                    "<code>/add short 48800 49050 4h+15m</code>\n"
+                    "<code>/add short 48800 50000 4h+15m</code>\n"
                     "<code>/add long 44800 45500 4h</code>"
                 )
                 continue
@@ -448,6 +458,24 @@ def process_telegram_commands(state):
                 f"• Tự hủy nếu nến 15m đóng {'trên' if side == 'short' else 'dưới'}: <b>{inv_lv:,.1f}</b>"
             )
 
+        elif cmd == "/choch":
+            if len(parts) < 3:
+                send_tg("⚠️ Sai cú pháp. Ví dụ: <code>/choch 6 49460.9</code>")
+                continue
+            try:
+                zid = int(parts[1])
+                new_lv = float(parts[2].replace(",", ""))
+                target = next((z for z in state["zones"] if z["id"] == zid), None)
+                if not target:
+                    send_tg(f"⚠️ Không tìm thấy mục #{zid}.")
+                else:
+                    old_lv = target.get("choch_level")
+                    target["choch_level"] = new_lv
+                    old_txt = f"{old_lv:,.1f}" if old_lv is not None else "Chưa có"
+                    send_tg(f"✏️ Đã chỉnh tay mốc CHoCH mục <b>#{zid}</b>: <b>{old_txt} ➔ {new_lv:,.1f}</b>")
+            except ValueError:
+                send_tg("⚠️ Nhập ID và mức giá hợp lệ, ví dụ: <code>/choch 6 49460.9</code>")
+
         elif cmd == "/list":
             if not state["zones"]:
                 send_tg("📭 Chưa có Liquidation Zone hoặc 4H POI nào đang lưu.")
@@ -497,17 +525,46 @@ def process_telegram_commands(state):
 
             send_tg("\n".join(lines))
 
-        elif cmd == "/del" and len(parts) >= 2:
-            try:
-                zid = int(parts[1])
-                before = len(state["zones"])
-                state["zones"] = [z for z in state["zones"] if z["id"] != zid]
-                if len(state["zones"]) < before:
-                    send_tg(f"🗑 Đã xóa mục <b>#{zid}</b>.")
-                else:
-                    send_tg(f"⚠️ Không tìm thấy mục #{zid}.")
-            except ValueError:
-                send_tg("⚠️ Nhập ID hợp lệ, ví dụ: <code>/del 1</code>")
+        elif cmd == "/del":
+            raw_args = text[len(parts[0]):].replace(",", " ").replace("#", " ").strip()
+            if not raw_args:
+                send_tg("⚠️ Nhập ID hợp lệ, ví dụ: <code>/del 1</code> hoặc <code>/del 6, 8</code>")
+                continue
+
+            target_ids = []
+            invalid_tokens = []
+            for tok in raw_args.split():
+                try:
+                    zid = int(tok)
+                    if zid not in target_ids:
+                        target_ids.append(zid)
+                except ValueError:
+                    invalid_tokens.append(tok)
+
+            if not target_ids:
+                send_tg("⚠️ Nhập ID hợp lệ, ví dụ: <code>/del 1</code> hoặc <code>/del 6, 8</code>")
+                continue
+
+            existing_ids = {z["id"] for z in state["zones"]}
+            deleted = [zid for zid in target_ids if zid in existing_ids]
+            not_found = [zid for zid in target_ids if zid not in existing_ids]
+
+            if deleted:
+                deleted_set = set(deleted)
+                state["zones"] = [z for z in state["zones"] if z["id"] not in deleted_set]
+
+            reply_lines = []
+            if deleted:
+                del_str = ", ".join(f"<b>#{zid}</b>" for zid in deleted)
+                reply_lines.append(f"🗑 Đã xóa mục: {del_str}.")
+            if not_found:
+                nf_str = ", ".join(f"#{zid}" for zid in not_found)
+                reply_lines.append(f"⚠️ Không tìm thấy mục: {nf_str}.")
+            if invalid_tokens:
+                inv_str = ", ".join(html.escape(t) for t in invalid_tokens)
+                reply_lines.append(f"⚠️ Bỏ qua giá trị không hợp lệ: {inv_str}.")
+
+            send_tg("\n".join(reply_lines))
 
         elif cmd == "/clear":
             target = parts[1].lower() if len(parts) >= 2 else "all"
@@ -524,11 +581,12 @@ def process_telegram_commands(state):
         elif cmd in ("/start", "/help"):
             send_tg(
                 "🤖 <b>BTC Liquidation + 4H POI + 15m CHoCH (SMC) Bot</b>\n\n"
-                "• Thêm Liq Zone: <code>/add short 48800 49050 4h+15m</code>\n"
+                "• Thêm Liq Zone: <code>/add short 48800 50000 4h+15m</code>\n"
                 "• Lưu 4H Swing High: <code>/poi high 55029.4</code>\n"
                 "• Lưu 4H Swing Low: <code>/poi low 41689.5</code>\n"
+                "• Sửa mốc CHoCH: <code>/choch 6 49460.9</code>\n"
                 "• Xem danh sách: <code>/list</code>\n"
-                "• Xóa 1 mục: <code>/del 1</code>\n"
+                "• Xóa 1 hoặc nhiều mục: <code>/del 1</code> hoặc <code>/del 6, 8</code>\n"
                 "• Xóa nhanh: <code>/clear liq</code> | <code>/clear poi</code> | <code>/clear</code>"
             )
 
@@ -561,12 +619,17 @@ def check_market(state):
         )
         if invalidated:
             z["status"] = "INVALIDATED"
+            cleanup_note = (
+                "Bot đã ngừng canh và tự xóa vùng này khỏi danh sách."
+                if kind == "LIQ"
+                else "Bot đã ngừng canh kèo này."
+            )
             send_tg(
                 f"❌ <b>ĐÃ PHÁ VỠ & TỰ HỦY {label} #{z['id']}</b>\n"
                 f"• Phân loại: <b>{badge}</b>{note_line}\n"
                 f"• Vùng đã đặt: <b>{format_price_range(z)}</b>\n"
                 f"• Ngưỡng hủy: <b>{inv_lv:,.1f}</b> | Nến 15m đóng: <b>{last_closed['close']:,.1f}</b>\n"
-                f"👉 Bot đã ngừng canh kèo này."
+                f"👉 {cleanup_note}"
             )
             continue
 
@@ -620,6 +683,8 @@ def check_market(state):
             choch_changed, old_choch = update_smc_structure(z, closed_candles, live_candle)
 
             confirmed = False
+            removed_hint = " (Vùng đã tự xóa khỏi danh sách)" if kind == "LIQ" else ""
+
             if z["side"] == "short":
                 if (
                     z.get("choch_level") is not None
@@ -637,7 +702,7 @@ def check_market(state):
                         f"• Đỉnh 15m gần nhất: <b>{z['ref_extreme']:,.1f}</b>\n"
                         f"• Phá vỡ Swing Low 15m: <b>{z['choch_level']:,.1f}</b>\n"
                         f"• Giá đóng nến 15m: <b>{last_closed['close']:,.1f}</b>\n"
-                        f"👉 Mở chart kiểm tra cấu trúc và quản lý vốn trước khi vào lệnh."
+                        f"👉 Mở chart kiểm tra cấu trúc và quản lý vốn trước khi vào lệnh.{removed_hint}"
                     )
 
             elif z["side"] == "long":
@@ -657,10 +722,9 @@ def check_market(state):
                         f"• Đáy 15m gần nhất: <b>{z['ref_extreme']:,.1f}</b>\n"
                         f"• Phá vỡ Swing High 15m: <b>{z['choch_level']:,.1f}</b>\n"
                         f"• Giá đóng nến 15m: <b>{last_closed['close']:,.1f}</b>\n"
-                        f"👉 Mở chart kiểm tra cấu trúc và quản lý vốn trước khi vào lệnh."
+                        f"👉 Mở chart kiểm tra cấu trúc và quản lý vốn trước khi vào lệnh.{removed_hint}"
                     )
 
-            # Nếu chưa xác nhận đảo chiều nhưng mốc CHoCH vừa dời do có đỉnh/đáy mới -> nhắn báo
             if choch_changed and not confirmed:
                 ext_label = "Đỉnh 15m mới" if z["side"] == "short" else "Đáy 15m mới"
                 old_txt = f"{old_choch:,.1f}" if old_choch is not None else "Chưa có"
@@ -677,6 +741,8 @@ def check_market(state):
 
 if __name__ == "__main__":
     state = load_state()
+    cleanup_finished_liq_zones(state)
     process_telegram_commands(state)
     check_market(state)
+    cleanup_finished_liq_zones(state)
     save_state(state)
