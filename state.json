@@ -66,5 +66,8 @@
       "ref_extreme": null,
       "ref_extreme_time": null
     }
-  ]
+  ],
+  "pending_suggestions": [],
+  "x_last_sunday_id": null,
+  "x_last_check_ts": 1797222323
 }
