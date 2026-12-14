@@ -1,6 +1,6 @@
 {
-  "last_update_id": 179775955,
-  "next_id": 10,
+  "last_update_id": 179775959,
+  "next_id": 12,
   "zones": [
     {
       "id": 1,
@@ -65,26 +65,39 @@
       "choch_level": null,
       "ref_extreme": null,
       "ref_extreme_time": null
-    }
-  ],
-  "pending_suggestions": [
-    {
-      "kind": "POI",
-      "side": "short",
-      "low": 52000.0,
-      "high": 52000.0,
-      "note": "CrypNuevo OI kháng cự",
-      "added": false
     },
     {
+      "id": 10,
+      "kind": "POI",
+      "side": "short",
+      "poi_level": 52000.0,
+      "low": 51896.0,
+      "high": 52104.0,
+      "tf": "4H",
+      "note": "CrypNuevo OI kháng cự",
+      "status": "WAITING",
+      "swept_at": null,
+      "choch_level": null,
+      "ref_extreme": null,
+      "ref_extreme_time": null
+    },
+    {
+      "id": 11,
       "kind": "POI",
       "side": "long",
-      "low": 44000.0,
-      "high": 44000.0,
+      "poi_level": 44000.0,
+      "low": 43912.0,
+      "high": 44088.0,
+      "tf": "4H",
       "note": "CrypNuevo OI hỗ trợ",
-      "added": false
+      "status": "WAITING",
+      "swept_at": null,
+      "choch_level": null,
+      "ref_extreme": null,
+      "ref_extreme_time": null
     }
   ],
+  "pending_suggestions": [],
   "x_last_sunday_id": "2132289569995248063",
   "x_last_check_ts": 1797222323
 }
