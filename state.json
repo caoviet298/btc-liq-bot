@@ -8,9 +8,11 @@
       "low": 44800.0,
       "high": 45500.0,
       "tf": "4H",
-      "status": "WAITING",
-      "swept_at": null,
-      "choch_level": null
+      "status": "SWEPT",
+      "swept_at": 1797288300000,
+      "choch_level": 46514.0,
+      "ref_extreme": 45500.0,
+      "ref_extreme_time": 1797288300000
     },
     {
       "id": 3,
