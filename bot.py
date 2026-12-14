@@ -3,10 +3,12 @@ import json
 import os
 import socket
 import time
+from datetime import datetime, timedelta, timezone
 import requests
 import urllib3.util.connection as urllib3_cn
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
+import x_sunday
 
 # Ép dùng IPv4 để tránh lỗi ngắt SSL trên GitHub Actions
 urllib3_cn.allowed_gai_family = lambda: socket.AF_INET
@@ -15,6 +17,7 @@ TOKEN = os.environ["TELEGRAM_TOKEN"]
 CHAT_ID = str(os.environ["TELEGRAM_CHAT_ID"])
 STATE_FILE = "state.json"
 TG_API = f"https://api.telegram.org/bot{TOKEN}"
+VN_TZ = timezone(timedelta(hours=7))
 
 # --- CẤU HÌNH NGƯỠNG TỰ HỦY VÙNG & POI ---
 LIQ_INVALIDATION_PCT = 0.005   # 0.5% vượt mép ngoài (đóng nến 15m) -> Hủy Liquidation Zone
@@ -44,9 +47,17 @@ SESSION = build_session()
 
 def load_state():
     if not os.path.exists(STATE_FILE):
-        return {"last_update_id": 0, "next_id": 1, "zones": []}
-    with open(STATE_FILE, "r", encoding="utf-8") as f:
-        return json.load(f)
+        state = {}
+    else:
+        with open(STATE_FILE, "r", encoding="utf-8") as f:
+            state = json.load(f)
+    state.setdefault("last_update_id", 0)
+    state.setdefault("next_id", 1)
+    state.setdefault("zones", [])
+    state.setdefault("pending_suggestions", [])
+    state.setdefault("x_last_sunday_id", None)
+    state.setdefault("x_last_check_ts", 0)
+    return state
 
 
 def save_state(state):
@@ -65,14 +76,19 @@ def cleanup_finished_liq_zones(state):
     ]
 
 
-def send_tg(text):
+def send_tg(text, reply_markup=None):
+    payload = {
+        "chat_id": CHAT_ID,
+        "text": text,
+        "parse_mode": "HTML",
+        "disable_web_page_preview": True,
+    }
+    if reply_markup:
+        payload["reply_markup"] = reply_markup
+
     for attempt in range(1, 4):
         try:
-            r = SESSION.post(
-                f"{TG_API}/sendMessage",
-                json={"chat_id": CHAT_ID, "text": text, "parse_mode": "HTML"},
-                timeout=20,
-            )
+            r = SESSION.post(f"{TG_API}/sendMessage", json=payload, timeout=20)
             if r.status_code == 200:
                 time.sleep(0.3)
                 return True
@@ -83,9 +99,19 @@ def send_tg(text):
     return False
 
 
+def answer_callback(callback_query_id, text=""):
+    try:
+        SESSION.post(
+            f"{TG_API}/answerCallbackQuery",
+            json={"callback_query_id": callback_query_id, "text": text},
+            timeout=10,
+        )
+    except Exception:
+        pass
+
+
 def fetch_candles_15m(limit=120):
     """Lấy nến BTC 15m, tự động fallback nếu server GitHub bị chặn IP Binance."""
-    # 1. Binance Futures
     try:
         r = SESSION.get(
             "https://fapi.binance.com/fapi/v1/klines",
@@ -106,7 +132,6 @@ def fetch_candles_15m(limit=120):
     except Exception as e:
         print(f"[Market] Binance Futures fallback: {e}")
 
-    # 2. Hyperliquid BTC Perp
     try:
         now_ms = int(time.time() * 1000)
         start_ms = now_ms - limit * 15 * 60 * 1000
@@ -137,7 +162,6 @@ def fetch_candles_15m(limit=120):
     except Exception as e:
         print(f"[Market] Hyperliquid fallback: {e}")
 
-    # 3. Binance Market Data Vision
     r = SESSION.get(
         "https://data-api.binance.vision/api/v3/klines",
         params={"symbol": "BTCUSDT", "interval": "15m", "limit": limit},
@@ -156,8 +180,12 @@ def fetch_candles_15m(limit=120):
     ]
 
 
+def get_current_btc_price():
+    candles = fetch_candles_15m(limit=5)
+    return candles[-1]["close"]
+
+
 def find_swings(candles, n=2):
-    """Xác định Swing High / Swing Low ban đầu trên khung 15m bằng Fractal (n=2)."""
     swing_highs, swing_lows = [], []
     for i in range(n, len(candles) - n):
         window_h = [candles[j]["high"] for j in range(i - n, i + n + 1)]
@@ -170,7 +198,6 @@ def find_swings(candles, n=2):
 
 
 def find_pullback_lows(candles, start_idx, end_idx):
-    """Tìm đáy hồi 3 nến chặt nằm giữa đỉnh cũ và đỉnh mới."""
     lows = []
     for k in range(max(1, start_idx + 1), min(len(candles) - 1, end_idx)):
         l_prev = candles[k - 1]["low"]
@@ -182,7 +209,6 @@ def find_pullback_lows(candles, start_idx, end_idx):
 
 
 def find_pullback_highs(candles, start_idx, end_idx):
-    """Tìm đỉnh hồi 3 nến chặt nằm giữa đáy cũ và đáy mới."""
     highs = []
     for k in range(max(1, start_idx + 1), min(len(candles) - 1, end_idx)):
         h_prev = candles[k - 1]["high"]
@@ -194,11 +220,6 @@ def find_pullback_highs(candles, start_idx, end_idx):
 
 
 def update_smc_structure(z, closed_candles, live_candle):
-    """
-    Cập nhật mốc CHoCH theo chuẩn SMC với điều kiện đảo chiều 3 nến chặt:
-    - SHORT: Chỉ dời CHoCH lên đáy hồi 3 nến chặt sau khi có đỉnh 15m mới.
-    - LONG: Chỉ dời CHoCH xuống đỉnh hồi 3 nến chặt sau khi có đáy 15m mới.
-    """
     old_choch = z.get("choch_level")
     side = z["side"]
 
@@ -282,7 +303,6 @@ def get_invalidation_level(z):
 
 
 def find_nearby_pois(zone, all_zones):
-    """Tìm các mốc 4H POI cùng hướng nằm gần vùng Liquidation Zone để báo hợp lưu."""
     if zone.get("kind", "LIQ") != "LIQ":
         return []
     mid = (zone["low"] + zone["high"]) / 2
@@ -299,8 +319,178 @@ def find_nearby_pois(zone, all_zones):
     return matches
 
 
+def add_zone_from_suggestion(state, sug):
+    """Chuyển 1 đề xuất từ CrypNuevo thành POI hoặc Liquidation Zone chính thức."""
+    if sug["kind"] == "POI":
+        poi_level = round((sug["low"] + sug["high"]) / 2, 1)
+        low = round(poi_level * (1 - POI_TOUCH_BUFFER_PCT), 1)
+        high = round(poi_level * (1 + POI_TOUCH_BUFFER_PCT), 1)
+        zone = {
+            "id": state["next_id"],
+            "kind": "POI",
+            "side": sug["side"],
+            "poi_level": poi_level,
+            "low": low,
+            "high": high,
+            "tf": "4H",
+            "note": sug.get("note") or "CrypNuevo Sunday",
+            "status": "WAITING",
+            "swept_at": None,
+            "choch_level": None,
+            "ref_extreme": None,
+            "ref_extreme_time": None,
+        }
+    else:
+        zone = {
+            "id": state["next_id"],
+            "kind": "LIQ",
+            "side": sug["side"],
+            "low": sug["low"],
+            "high": sug["high"],
+            "tf": "4H",
+            "note": sug.get("note") or "CrypNuevo Sunday",
+            "status": "WAITING",
+            "swept_at": None,
+            "choch_level": None,
+            "ref_extreme": None,
+            "ref_extreme_time": None,
+        }
+    state["next_id"] += 1
+    state["zones"].append(zone)
+    return zone
+
+
+def approve_suggestions(state, indices=None):
+    """Xác nhận thêm toàn bộ hoặc các số thứ tự (1-based) trong pending_suggestions."""
+    pending = state.get("pending_suggestions") or []
+    if not pending:
+        send_tg("📭 Hiện không có đề xuất nào từ CrypNuevo đang chờ xác nhận.")
+        return
+
+    if indices is None:
+        selected = [i for i, item in enumerate(pending) if not item.get("added")]
+    else:
+        selected = [idx - 1 for idx in indices if 1 <= idx <= len(pending) and not pending[idx - 1].get("added")]
+
+    if not selected:
+        send_tg("⚠️ Các mục bạn chọn đã được thêm trước đó hoặc không hợp lệ.")
+        return
+
+    lines = ["✅ <b>ĐÃ XÁC NHẬN & THÊM TỪ CRYP NUEVO</b>\n"]
+    for i in selected:
+        item = pending[i]
+        zone = add_zone_from_suggestion(state, item)
+        item["added"] = True
+        inv_lv = get_invalidation_level(zone)
+        note_txt = f" — <i>{html.escape(zone['note'])}</i>" if zone.get("note") else ""
+        lines.append(
+            f"• <b>#{zone['id']}</b> [{format_badge(zone)}] {zone['side'].upper()}{note_txt}\n"
+            f"   Giá: <b>{format_price_range(zone)}</b> (Hủy: {inv_lv:,.1f})"
+        )
+
+    if all(it.get("added") for it in pending):
+        state["pending_suggestions"] = []
+
+    send_tg("\n".join(lines))
+
+
+def run_crypnuevo_scan(state, tweet_url_or_id=None, manual=False):
+    """Đọc bài Sunday Update (hoặc link chỉ định), trích xuất POI và gửi gợi ý xác nhận."""
+    if tweet_url_or_id:
+        tid = x_sunday.extract_tweet_id(tweet_url_or_id)
+        if not tid:
+            send_tg("⚠️ Không đọc được Tweet ID từ link. Ví dụ: <code>/scanx https://x.com/CrypNuevo/status/123456...</code>")
+            return
+        root_tweet = {"id": tid, "url": f"https://x.com/{x_sunday.TARGET_HANDLE}/status/{tid}"}
+        thread = x_sunday.fetch_full_thread(SESSION, tid)
+        if not thread:
+            send_tg("⚠️ Không tải được nội dung bài viết từ FxTwitter. Hãy thử lại sau vài phút.")
+            return
+    else:
+        max_age = 168 if manual else 48
+        root_tweet, thread = x_sunday.find_latest_sunday_update(SESSION, max_age_hours=max_age)
+        if not root_tweet:
+            if manual:
+                send_tg("📭 Không tìm thấy bài <b>BTC Sunday Update</b> mới nào của @CrypNuevo trong 7 ngày qua.")
+            return
+        if not manual and state.get("x_last_sunday_id") == root_tweet["id"]:
+            return
+
+    current_price = get_current_btc_price()
+    result = x_sunday.extract_pois_with_gemini(SESSION, thread, current_price)
+
+    if result.get("error"):
+        if manual:
+            send_tg(f"⚠️ Đã đọc {len(thread)} bài nhưng lỗi AI trích xuất: <code>{html.escape(result['error'])}</code>")
+        return
+
+    items = result.get("items") or []
+    state["x_last_sunday_id"] = root_tweet["id"]
+
+    if not items:
+        if manual:
+            send_tg(
+                f"📰 Đã đọc chuỗi {len(thread)} bài của <b>@CrypNuevo</b> nhưng không thấy mốc POI/Thanh lý rõ ràng.\n"
+                f"🔗 {root_tweet['url']}"
+            )
+        return
+
+    state["pending_suggestions"] = items
+
+    lines = [
+        "📰 <b>CRYP NUEVO — BTC SUNDAY UPDATE</b>",
+        f"🔗 {root_tweet['url']} ({len(thread)} bài trong chuỗi)",
+        f"💰 Giá BTC hiện tại: <b>{current_price:,.1f}</b>",
+    ]
+    if result.get("summary"):
+        lines.append(f"\n📝 <i>{html.escape(result['summary'])}</i>")
+
+    lines.append("\n📌 <b>ĐỀ XUẤT POI / VÙNG THANH LÝ:</b>")
+    keyboard = [
+        [
+            {"text": "✅ Thêm tất cả", "callback_data": "sug_all"},
+            {"text": "❌ Bỏ qua", "callback_data": "sug_clear"},
+        ]
+    ]
+
+    for idx, it in enumerate(items, start=1):
+        icon = "📍 POI" if it["kind"] == "POI" else "🔥 LIQ"
+        side_txt = "SHORT 📉" if it["side"] == "short" else "LONG 📈"
+        price_txt = f"{it['low']:,.1f}" if it["kind"] == "POI" else f"{it['low']:,.1f} – {it['high']:,.1f}"
+        lines.append(
+            f"<b>{idx}.</b> [{icon}] <b>{price_txt}</b> ({side_txt})\n"
+            f"    <i>{html.escape(it['note'])}</i>"
+        )
+        btn_label = f"➕ #{idx}: {price_txt} ({it['side'].upper()})"
+        keyboard.append([{"text": btn_label, "callback_data": f"sug_{idx}"}])
+
+    lines.append(
+        "\n👉 <b>Xác nhận</b> bằng nút bấm bên dưới hoặc nhắn:\n"
+        "• <code>/ok all</code> (thêm hết) | <code>/ok 1, 2</code> (chọn lẻ) | <code>/no</code> (bỏ qua)"
+    )
+
+    send_tg("\n".join(lines), reply_markup={"inline_keyboard": keyboard})
+
+
+def check_crypnuevo_sunday(state):
+    """Tự động kiểm tra bài Sunday Update vào Chủ Nhật 18:00 -> Thứ Hai 14:00 (giờ VN)."""
+    now_vn = datetime.now(VN_TZ)
+    in_window = (now_vn.weekday() == 6 and now_vn.hour >= 18) or (
+        now_vn.weekday() == 0 and now_vn.hour <= 14
+    )
+    if not in_window:
+        return
+
+    now_ts = int(time.time())
+    if now_ts - int(state.get("x_last_check_ts") or 0) < 1800:  # Tối đa 30 phút quét 1 lần
+        return
+
+    state["x_last_check_ts"] = now_ts
+    run_crypnuevo_scan(state, manual=False)
+
+
 def process_telegram_commands(state):
-    """Đọc lệnh từ Telegram để thêm/xóa Liquidation Zone và 4H POI."""
+    """Đọc tin nhắn lệnh và nút bấm xác nhận (callback_query) từ Telegram."""
     try:
         r = SESSION.get(
             f"{TG_API}/getUpdates",
@@ -315,10 +505,34 @@ def process_telegram_commands(state):
         return
 
     updates = r.json().get("result", [])
-    print(f"[Telegram] Nhận {len(updates)} tin nhắn mới.")
+    print(f"[Telegram] Nhận {len(updates)} sự kiện mới.")
 
     for upd in updates:
         state["last_update_id"] = upd["update_id"]
+
+        # 1. Xử lý nút bấm Inline (xác nhận đề xuất CrypNuevo)
+        cb = upd.get("callback_query")
+        if cb:
+            cb_chat_id = str(cb.get("message", {}).get("chat", {}).get("id", ""))
+            if cb_chat_id != CHAT_ID:
+                continue
+            data = (cb.get("data") or "").strip()
+            answer_callback(cb["id"], "Đang xử lý...")
+
+            if data == "sug_all":
+                approve_suggestions(state, indices=None)
+            elif data == "sug_clear":
+                state["pending_suggestions"] = []
+                send_tg("🗑 Đã bỏ qua toàn bộ đề xuất từ CrypNuevo.")
+            elif data.startswith("sug_"):
+                try:
+                    idx = int(data.split("_", 1)[1])
+                    approve_suggestions(state, indices=[idx])
+                except ValueError:
+                    pass
+            continue
+
+        # 2. Xử lý tin nhắn lệnh
         msg = upd.get("message") or {}
         if str(msg.get("chat", {}).get("id", "")) != CHAT_ID:
             continue
@@ -330,7 +544,29 @@ def process_telegram_commands(state):
         parts = text.split()
         cmd = parts[0].lower()
 
-        if cmd == "/add":
+        if cmd == "/scanx":
+            target_arg = parts[1] if len(parts) >= 2 else None
+            run_crypnuevo_scan(state, tweet_url_or_id=target_arg, manual=True)
+
+        elif cmd == "/ok":
+            raw_args = text[len(parts[0]):].replace(",", " ").replace("#", " ").strip().lower()
+            if not raw_args or raw_args == "all":
+                approve_suggestions(state, indices=None)
+            else:
+                idxs = []
+                for tok in raw_args.split():
+                    if tok.isdigit():
+                        idxs.append(int(tok))
+                if idxs:
+                    approve_suggestions(state, indices=idxs)
+                else:
+                    send_tg("⚠️ Cú pháp đúng: <code>/ok all</code> hoặc <code>/ok 1, 2</code>")
+
+        elif cmd in ("/no", "/drop"):
+            state["pending_suggestions"] = []
+            send_tg("🗑 Đã bỏ qua danh sách đề xuất từ CrypNuevo.")
+
+        elif cmd == "/add":
             if len(parts) < 3:
                 send_tg(
                     "⚠️ Sai cú pháp. Ví dụ:\n"
@@ -504,8 +740,9 @@ def process_telegram_commands(state):
                 lines.append("📋 <b>LIQUIDATION ZONES</b>")
                 for z in liq_zones:
                     inv_lv = get_invalidation_level(z)
+                    note_txt = f" — <i>{html.escape(z['note'])}</i>" if z.get("note") else ""
                     lines.append(
-                        f"<b>#{z['id']}</b> [{format_badge(z)}] {z['side'].upper()}\n"
+                        f"<b>#{z['id']}</b> [{format_badge(z)}] {z['side'].upper()}{note_txt}\n"
                         f"   Vùng: {z['low']:,.1f} – {z['high']:,.1f} (Hủy: {inv_lv:,.1f})\n"
                         f"   {status_map.get(z['status'], z['status'])}{format_extra(z)}"
                     )
@@ -582,17 +819,16 @@ def process_telegram_commands(state):
             send_tg(
                 "🤖 <b>BTC Liquidation + 4H POI + 15m CHoCH (SMC) Bot</b>\n\n"
                 "• Thêm Liq Zone: <code>/add short 48800 50000 4h+15m</code>\n"
-                "• Lưu 4H Swing High: <code>/poi high 55029.4</code>\n"
-                "• Lưu 4H Swing Low: <code>/poi low 41689.5</code>\n"
+                "• Lưu 4H POI: <code>/poi high 55029.4</code> | <code>/poi low 41689.5</code>\n"
+                "• Quét CrypNuevo X: <code>/scanx</code> hoặc <code>/scanx [link]</code>\n"
+                "• Duyệt đề xuất X: <code>/ok all</code> | <code>/ok 1, 2</code> | <code>/no</code>\n"
                 "• Sửa mốc CHoCH: <code>/choch 6 49460.9</code>\n"
                 "• Xem danh sách: <code>/list</code>\n"
-                "• Xóa 1 hoặc nhiều mục: <code>/del 1</code> hoặc <code>/del 6, 8</code>\n"
-                "• Xóa nhanh: <code>/clear liq</code> | <code>/clear poi</code> | <code>/clear</code>"
+                "• Xóa mục: <code>/del 6, 8</code> | <code>/clear liq</code> | <code>/clear poi</code>"
             )
 
 
 def check_market(state):
-    """Quét nến 15m kiểm tra Auto-Invalidation, Sweep và tín hiệu CHoCH chuẩn SMC."""
     active_zones = [z for z in state["zones"] if z["status"] in ("WAITING", "SWEPT")]
     if not active_zones:
         return
@@ -612,7 +848,6 @@ def check_market(state):
         label = "4H POI" if kind == "POI" else "LIQUIDATION ZONE"
         note_line = f"\n• Ghi chú: <i>{html.escape(z['note'])}</i>" if z.get("note") else ""
 
-        # KIỂM TRA HỦY VÙNG (AUTO-INVALIDATION) TRÊN NẾN 15M ĐÃ ĐÓNG
         invalidated = (
             (z["side"] == "short" and last_closed["close"] > inv_lv)
             or (z["side"] == "long" and last_closed["close"] < inv_lv)
@@ -633,7 +868,6 @@ def check_market(state):
             )
             continue
 
-        # TẦNG 1: Kiểm tra giá quét vào vùng Liquidation Zone hoặc 4H POI
         if z["status"] == "WAITING":
             swept = False
             sweep_candle = live_candle
@@ -678,7 +912,6 @@ def check_market(state):
                     f"• Tự hủy nếu đóng 15m {'trên' if z['side'] == 'short' else 'dưới'}: <b>{inv_lv:,.1f}</b>"
                 )
 
-        # TẦNG 2: Đã quét vùng -> Cập nhật CHoCH theo đỉnh/đáy mới và kiểm tra xác nhận CHoCH 15m
         if z["status"] == "SWEPT":
             choch_changed, old_choch = update_smc_structure(z, closed_candles, live_candle)
 
@@ -743,6 +976,7 @@ if __name__ == "__main__":
     state = load_state()
     cleanup_finished_liq_zones(state)
     process_telegram_commands(state)
+    check_crypnuevo_sunday(state)
     check_market(state)
     cleanup_finished_liq_zones(state)
     save_state(state)
