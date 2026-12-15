@@ -80,11 +80,11 @@
       "high": 44088.0,
       "tf": "4H",
       "note": "CrypNuevo OI hỗ trợ",
-      "status": "WAITING",
-      "swept_at": null,
-      "choch_level": null,
-      "ref_extreme": null,
-      "ref_extreme_time": null
+      "status": "SWEPT",
+      "swept_at": 1797315300000,
+      "choch_level": 45724.0,
+      "ref_extreme": 44035.0,
+      "ref_extreme_time": 1797315300000
     }
   ],
   "pending_suggestions": [],
