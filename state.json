@@ -3,18 +3,6 @@
   "next_id": 12,
   "zones": [
     {
-      "id": 1,
-      "side": "long",
-      "low": 44800.0,
-      "high": 45500.0,
-      "tf": "4H",
-      "status": "SWEPT",
-      "swept_at": 1797288300000,
-      "choch_level": 45880.0,
-      "ref_extreme": 44510.0,
-      "ref_extreme_time": 1797309900000
-    },
-    {
       "id": 3,
       "kind": "POI",
       "side": "short",
