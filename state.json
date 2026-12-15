@@ -1,5 +1,5 @@
 {
-  "last_update_id": 179775960,
+  "last_update_id": 179775961,
   "next_id": 12,
   "zones": [
     {
@@ -82,7 +82,7 @@
       "note": "CrypNuevo OI hỗ trợ",
       "status": "SWEPT",
       "swept_at": 1797315300000,
-      "choch_level": 45724.0,
+      "choch_level": 44475.8,
       "ref_extreme": 43656.6,
       "ref_extreme_time": 1797317100000
     }
