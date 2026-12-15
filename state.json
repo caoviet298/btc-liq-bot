@@ -1,5 +1,5 @@
 {
-  "last_update_id": 179775961,
+  "last_update_id": 179775962,
   "next_id": 12,
   "zones": [
     {
@@ -89,5 +89,43 @@
   ],
   "pending_suggestions": [],
   "x_last_sunday_id": "2132289569995248063",
-  "x_last_check_ts": 1797234925
+  "x_last_check_ts": 1797234925,
+  "ff_events": [
+    {
+      "title": "Core PPI m/m",
+      "country": "USD",
+      "impact": "High",
+      "ts": 1797341400,
+      "forecast": "0.2%",
+      "previous": "0.3%"
+    },
+    {
+      "title": "PPI m/m",
+      "country": "USD",
+      "impact": "High",
+      "ts": 1797341400,
+      "forecast": "-0.1%",
+      "previous": "0.3%"
+    },
+    {
+      "title": "Core Retail Sales m/m",
+      "country": "USD",
+      "impact": "High",
+      "ts": 1797427800,
+      "forecast": "-0.1%",
+      "previous": "0.6%"
+    },
+    {
+      "title": "Retail Sales m/m",
+      "country": "USD",
+      "impact": "High",
+      "ts": 1797427800,
+      "forecast": "0.0%",
+      "previous": "0.2%"
+    }
+  ],
+  "ff_cache_ts": 1797325828,
+  "ff_cache_v": 2,
+  "ff_notified": {},
+  "ff_last_brief_date": "2026-12-15"
 }
