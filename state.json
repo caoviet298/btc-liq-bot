@@ -92,39 +92,31 @@
   "x_last_check_ts": 1797234925,
   "ff_events": [
     {
-      "title": "Core PPI m/m",
+      "title": "Core PCE Price Index m/m",
       "country": "USD",
       "impact": "High",
-      "ts": 1797341400,
+      "ts": 1798032600,
       "forecast": "0.2%",
       "previous": "0.3%"
     },
     {
-      "title": "PPI m/m",
+      "title": "Final GDP q/q",
       "country": "USD",
       "impact": "High",
-      "ts": 1797341400,
-      "forecast": "-0.1%",
-      "previous": "0.3%"
+      "ts": 1798032600,
+      "forecast": "4.3%",
+      "previous": "4.3%"
     },
     {
-      "title": "Core Retail Sales m/m",
+      "title": "Bank Holiday",
       "country": "USD",
-      "impact": "High",
-      "ts": 1797427800,
-      "forecast": "-0.1%",
-      "previous": "0.6%"
-    },
-    {
-      "title": "Retail Sales m/m",
-      "country": "USD",
-      "impact": "High",
-      "ts": 1797427800,
-      "forecast": "0.0%",
-      "previous": "0.2%"
+      "impact": "Holiday",
+      "ts": 1798203600,
+      "forecast": "",
+      "previous": ""
     }
   ],
-  "ff_cache_ts": 1797739244,
+  "ff_cache_ts": 1797760845,
   "ff_cache_v": 2,
   "ff_notified": {
     "pre_1797341400": 1797339324,
