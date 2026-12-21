@@ -20,12 +20,13 @@ STATE_FILE = "state.json"
 TG_API = f"https://api.telegram.org/bot{TOKEN}"
 VN_TZ = timezone(timedelta(hours=7))
 
-# --- CẤU HÌNH NGƯỠNG TỰ HỦY VÙNG, POI & ĐIỀU KIỆN CHoCH ---
-LIQ_INVALIDATION_PCT = 0.005   # 0.5% vượt mép ngoài (đóng nến 15m) -> Hủy Liquidation Zone
-POI_INVALIDATION_PCT = 0.010   # 1.0% vượt mép ngoài (đóng nến 15m) -> Hủy 4H POI
-POI_TOUCH_BUFFER_PCT = 0.002   # Biên chạm ±0.2% quanh mốc giá POI đơn
-CONFLUENCE_PCT = 0.015         # Báo hợp lưu nếu vùng Liquidation nằm cách 4H POI <= 1.5%
-CHOCH_REQUIRE_CLOSE = True     # True: cần nến 15m đóng cửa vượt mốc | False: chỉ cần giá/râu nến vượt mốc là báo ngay
+# --- CẤU HÌNH NGƯỠNG TỰ HỦY VÙNG, POI, GỘP MỤC TRÙNG & ĐIỀU KIỆN CHoCH ---
+LIQ_INVALIDATION_PCT = 0.005    # 0.5% vượt mép ngoài (đóng nến 15m) -> Hủy Liquidation Zone
+POI_INVALIDATION_PCT = 0.010    # 1.0% vượt mép ngoài (đóng nến 15m) -> Hủy 4H POI
+POI_TOUCH_BUFFER_PCT = 0.002    # Biên chạm ±0.2% quanh mốc giá POI đơn
+MERGE_POI_TOLERANCE_PCT = 0.004 # Gộp 2 mốc POI cùng hướng nếu lệch <= 0.4% (hoặc chạm nhau)
+CONFLUENCE_PCT = 0.015          # Báo hợp lưu nếu vùng Liquidation nằm cách 4H POI <= 1.5%
+CHOCH_REQUIRE_CLOSE = True      # True: cần nến 15m đóng cửa vượt mốc | False: chỉ cần giá/râu nến vượt mốc là báo ngay
 
 
 def build_session():
@@ -68,14 +69,11 @@ def save_state(state):
         json.dump(state, f, indent=2, ensure_ascii=False)
 
 
-def cleanup_finished_liq_zones(state):
-    """Tự động xóa các Liquidation Zone đã xác nhận CHoCH hoặc đã phá vỡ/hủy vùng."""
+def cleanup_finished_zones(state):
+    """Tự động xóa mọi mục (cả Liquidation Zone và 4H POI) đã xác nhận CHoCH hoặc đã phá vỡ/hủy vùng."""
     state["zones"] = [
         z for z in state["zones"]
-        if not (
-            z.get("kind", "LIQ") == "LIQ"
-            and z.get("status") in ("CONFIRMED", "INVALIDATED")
-        )
+        if z.get("status") not in ("CONFIRMED", "INVALIDATED")
     ]
 
 
@@ -383,8 +381,77 @@ def find_nearby_pois(zone, all_zones):
     return matches
 
 
-def add_zone_from_suggestion(state, sug):
-    """Chuyển 1 đề xuất từ CrypNuevo thành POI hoặc Liquidation Zone chính thức."""
+def merge_note(old_note, new_note):
+    """Nối ghi chú khi gộp 2 mục trùng mà không bị lặp chữ."""
+    old_note = (old_note or "").strip()
+    new_note = (new_note or "").strip()
+    if not new_note:
+        return old_note
+    if not old_note:
+        return new_note
+    existing_parts = [p.strip().lower() for p in old_note.split("|")]
+    if new_note.lower() in existing_parts or new_note.lower() in old_note.lower():
+        return old_note
+    return f"{old_note} | {new_note}"
+
+
+def find_matching_zone(zones, sug):
+    """Tìm mục đang canh sẵn trùng hoặc giao với đề xuất CrypNuevo (cùng loại & hướng) để gộp."""
+    sug_kind = sug.get("kind", "POI")
+    sug_side = sug.get("side")
+
+    if sug_kind == "POI":
+        sug_mid = round((sug["low"] + sug["high"]) / 2, 1)
+        sug_low = round(sug_mid * (1 - POI_TOUCH_BUFFER_PCT), 1)
+        sug_high = round(sug_mid * (1 + POI_TOUCH_BUFFER_PCT), 1)
+    else:
+        sug_mid = (sug["low"] + sug["high"]) / 2
+        sug_low, sug_high = sug["low"], sug["high"]
+
+    for z in zones:
+        if z.get("status") not in ("WAITING", "SWEPT"):
+            continue
+        if z.get("kind", "LIQ") != sug_kind or z.get("side") != sug_side:
+            continue
+
+        if sug_kind == "POI":
+            z_ref = z.get("poi_level") if z.get("poi_level") is not None else (z["low"] + z["high"]) / 2
+            pct_diff = abs(z_ref - sug_mid) / max(z_ref, 1.0)
+            overlaps = z["low"] <= sug_high and sug_low <= z["high"]
+            if pct_diff <= MERGE_POI_TOLERANCE_PCT or overlaps:
+                return z
+        else:
+            if z["low"] <= sug_high and sug_low <= z["high"]:
+                return z
+    return None
+
+
+def add_or_merge_suggestion(state, sug):
+    """
+    Thêm đề xuất từ CrypNuevo vào danh sách.
+    Nếu trùng hoặc giao với mục đang canh sẵn -> gộp vào mục đó thay vì tạo mới.
+    Trả về (zone, merged: bool).
+    """
+    existing = find_matching_zone(state["zones"], sug)
+    sug_note = (sug.get("note") or "CrypNuevo Sunday").strip()
+
+    if existing:
+        if sug["kind"] == "POI":
+            sug_poi = round((sug["low"] + sug["high"]) / 2, 1)
+            sug_low = round(sug_poi * (1 - POI_TOUCH_BUFFER_PCT), 1)
+            sug_high = round(sug_poi * (1 + POI_TOUCH_BUFFER_PCT), 1)
+            existing["low"] = min(existing["low"], sug_low)
+            existing["high"] = max(existing["high"], sug_high)
+            z_ref = existing.get("poi_level")
+            if z_ref is not None and abs(z_ref - sug_poi) >= 1.0:
+                sug_note = f"{sug_note} ({sug_poi:,.1f})"
+        else:
+            existing["low"] = min(existing["low"], sug["low"])
+            existing["high"] = max(existing["high"], sug["high"])
+
+        existing["note"] = merge_note(existing.get("note"), sug_note)
+        return existing, True
+
     if sug["kind"] == "POI":
         poi_level = round((sug["low"] + sug["high"]) / 2, 1)
         low = round(poi_level * (1 - POI_TOUCH_BUFFER_PCT), 1)
@@ -397,7 +464,7 @@ def add_zone_from_suggestion(state, sug):
             "low": low,
             "high": high,
             "tf": "4H",
-            "note": sug.get("note") or "CrypNuevo Sunday",
+            "note": sug_note,
             "status": "WAITING",
             "swept_at": None,
             "choch_level": None,
@@ -412,7 +479,7 @@ def add_zone_from_suggestion(state, sug):
             "low": sug["low"],
             "high": sug["high"],
             "tf": "4H",
-            "note": sug.get("note") or "CrypNuevo Sunday",
+            "note": sug_note,
             "status": "WAITING",
             "swept_at": None,
             "choch_level": None,
@@ -421,11 +488,11 @@ def add_zone_from_suggestion(state, sug):
         }
     state["next_id"] += 1
     state["zones"].append(zone)
-    return zone
+    return zone, False
 
 
 def approve_suggestions(state, indices=None):
-    """Xác nhận thêm toàn bộ hoặc các số thứ tự (1-based) trong pending_suggestions."""
+    """Xác nhận thêm mới hoặc gộp toàn bộ / các số thứ tự (1-based) trong pending_suggestions."""
     pending = state.get("pending_suggestions") or []
     if not pending:
         send_tg("📭 Hiện không có đề xuất nào từ CrypNuevo đang chờ xác nhận.")
@@ -437,18 +504,19 @@ def approve_suggestions(state, indices=None):
         selected = [idx - 1 for idx in indices if 1 <= idx <= len(pending) and not pending[idx - 1].get("added")]
 
     if not selected:
-        send_tg("⚠️ Các mục bạn chọn đã được thêm trước đó hoặc không hợp lệ.")
+        send_tg("⚠️ Các mục bạn chọn đã được xử lý trước đó hoặc không hợp lệ.")
         return
 
-    lines = ["✅ <b>ĐÃ XÁC NHẬN & THÊM TỪ CRYP NUEVO</b>\n"]
+    lines = ["✅ <b>ĐÃ XÁC NHẬN ĐỀ XUẤT TỪ CRYP NUEVO</b>\n"]
     for i in selected:
         item = pending[i]
-        zone = add_zone_from_suggestion(state, item)
+        zone, merged = add_or_merge_suggestion(state, item)
         item["added"] = True
         inv_lv = get_invalidation_level(zone)
         note_txt = f" — <i>{html.escape(zone['note'])}</i>" if zone.get("note") else ""
+        action_prefix = "🔗 Đã gộp vào" if merged else "➕ Thêm mới"
         lines.append(
-            f"• <b>#{zone['id']}</b> [{format_badge(zone)}] {zone['side'].upper()}{note_txt}\n"
+            f"• {action_prefix} <b>#{zone['id']}</b> [{format_badge(zone)}] {zone['side'].upper()}{note_txt}\n"
             f"   Giá: <b>{format_price_range(zone)}</b> (Hủy: {inv_lv:,.1f})"
         )
 
@@ -512,7 +580,7 @@ def run_crypnuevo_scan(state, tweet_url_or_id=None, manual=False):
     lines.append("\n📌 <b>ĐỀ XUẤT POI / VÙNG THANH LÝ:</b>")
     keyboard = [
         [
-            {"text": "✅ Thêm tất cả", "callback_data": "sug_all"},
+            {"text": "✅ Thêm / Gộp tất cả", "callback_data": "sug_all"},
             {"text": "❌ Bỏ qua", "callback_data": "sug_clear"},
         ]
     ]
@@ -521,16 +589,19 @@ def run_crypnuevo_scan(state, tweet_url_or_id=None, manual=False):
         icon = "📍 POI" if it["kind"] == "POI" else "🔥 LIQ"
         side_txt = "SHORT 📉" if it["side"] == "short" else "LONG 📈"
         price_txt = f"{it['low']:,.1f}" if it["kind"] == "POI" else f"{it['low']:,.1f} – {it['high']:,.1f}"
+        match = find_matching_zone(state["zones"], it)
+        dup_txt = f" 🔗 <i>(Trùng #{match['id']} — duyệt sẽ gộp)</i>" if match else ""
         lines.append(
-            f"<b>{idx}.</b> [{icon}] <b>{price_txt}</b> ({side_txt})\n"
+            f"<b>{idx}.</b> [{icon}] <b>{price_txt}</b> ({side_txt}){dup_txt}\n"
             f"    <i>{html.escape(it['note'])}</i>"
         )
-        btn_label = f"➕ #{idx}: {price_txt} ({it['side'].upper()})"
+        btn_prefix = f"🔗 Gộp #{idx}" if match else f"➕ #{idx}"
+        btn_label = f"{btn_prefix}: {price_txt} ({it['side'].upper()})"
         keyboard.append([{"text": btn_label, "callback_data": f"sug_{idx}"}])
 
     lines.append(
         "\n👉 <b>Xác nhận</b> bằng nút bấm bên dưới hoặc nhắn:\n"
-        "• <code>/ok all</code> (thêm hết) | <code>/ok 1, 2</code> (chọn lẻ) | <code>/no</code> (bỏ qua)"
+        "• <code>/ok all</code> (thêm/gộp hết) | <code>/ok 1, 2</code> (chọn lẻ) | <code>/no</code> (bỏ qua)"
     )
 
     send_tg("\n".join(lines), reply_markup={"inline_keyboard": keyboard})
@@ -921,17 +992,12 @@ def check_market(state):
         )
         if invalidated:
             z["status"] = "INVALIDATED"
-            cleanup_note = (
-                "Bot đã ngừng canh và tự xóa vùng này khỏi danh sách."
-                if kind == "LIQ"
-                else "Bot đã ngừng canh kèo này."
-            )
             send_tg(
                 f"❌ <b>ĐÃ PHÁ VỠ & TỰ HỦY {label} #{z['id']}</b>\n"
                 f"• Phân loại: <b>{badge}</b>{note_line}\n"
                 f"• Vùng đã đặt: <b>{format_price_range(z)}</b>\n"
                 f"• Ngưỡng hủy: <b>{inv_lv:,.1f}</b> | Nến 15m đóng: <b>{last_closed['close']:,.1f}</b>\n"
-                f"👉 {cleanup_note}"
+                f"👉 Bot đã ngừng canh và tự xóa mục này khỏi danh sách."
             )
             continue
 
@@ -984,7 +1050,6 @@ def check_market(state):
             choch_changed, old_choch = update_smc_structure(z, closed_candles, live_candle)
 
             confirmed = False
-            removed_hint = " (Vùng đã tự xóa khỏi danh sách)" if kind == "LIQ" else ""
             swept_at = z.get("swept_at") or 0
 
             if z["side"] == "short" and z.get("choch_level") is not None:
@@ -1010,7 +1075,7 @@ def check_market(state):
                         f"• Đỉnh 15m gần nhất: <b>{z['ref_extreme']:,.1f}</b>\n"
                         f"• Phá vỡ đáy tạo đỉnh mới: <b>{z['choch_level']:,.1f}</b>\n"
                         f"{price_line}\n"
-                        f"👉 Mở chart kiểm tra cấu trúc và quản lý vốn trước khi vào lệnh.{removed_hint}"
+                        f"👉 Mở chart kiểm tra cấu trúc và quản lý vốn trước khi vào lệnh. (Mục đã tự xóa khỏi danh sách)"
                     )
 
             elif z["side"] == "long" and z.get("choch_level") is not None:
@@ -1036,7 +1101,7 @@ def check_market(state):
                         f"• Đáy 15m gần nhất: <b>{z['ref_extreme']:,.1f}</b>\n"
                         f"• Phá vỡ đỉnh tạo đáy mới: <b>{z['choch_level']:,.1f}</b>\n"
                         f"{price_line}\n"
-                        f"👉 Mở chart kiểm tra cấu trúc và quản lý vốn trước khi vào lệnh.{removed_hint}"
+                        f"👉 Mở chart kiểm tra cấu trúc và quản lý vốn trước khi vào lệnh. (Mục đã tự xóa khỏi danh sách)"
                     )
 
             if choch_changed and not confirmed:
@@ -1056,10 +1121,10 @@ def check_market(state):
 
 if __name__ == "__main__":
     state = load_state()
-    cleanup_finished_liq_zones(state)
+    cleanup_finished_zones(state)
     process_telegram_commands(state)
     check_crypnuevo_sunday(state)
     ff_news.check_forex_factory_news(SESSION, state, send_tg)
     check_market(state)
-    cleanup_finished_liq_zones(state)
+    cleanup_finished_zones(state)
     save_state(state)
