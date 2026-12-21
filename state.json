@@ -72,21 +72,6 @@
       "ref_extreme_time": null
     },
     {
-      "id": 11,
-      "kind": "POI",
-      "side": "long",
-      "poi_level": 44000.0,
-      "low": 43912.0,
-      "high": 44088.0,
-      "tf": "4H",
-      "note": "CrypNuevo OI hỗ trợ",
-      "status": "CONFIRMED",
-      "swept_at": 1797315300000,
-      "choch_level": 44475.8,
-      "ref_extreme": 43656.6,
-      "ref_extreme_time": 1797317100000
-    },
-    {
       "id": 12,
       "kind": "LIQ",
       "side": "short",
