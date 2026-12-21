@@ -87,9 +87,42 @@
       "ref_extreme_time": 1797317100000
     }
   ],
-  "pending_suggestions": [],
-  "x_last_sunday_id": "2132289569995248063",
-  "x_last_check_ts": 1797814547,
+  "pending_suggestions": [
+    {
+      "kind": "LIQ",
+      "side": "short",
+      "low": 47500.0,
+      "high": 49500.0,
+      "note": "CrypNuevo cụm thanh lý",
+      "added": false
+    },
+    {
+      "kind": "POI",
+      "side": "long",
+      "low": 44000.0,
+      "high": 44000.0,
+      "note": "CrypNuevo OI hỗ trợ",
+      "added": false
+    },
+    {
+      "kind": "POI",
+      "side": "long",
+      "low": 42300.0,
+      "high": 42300.0,
+      "note": "CrypNuevo cụm thanh lý",
+      "added": false
+    },
+    {
+      "kind": "POI",
+      "side": "short",
+      "low": 51000.0,
+      "high": 51000.0,
+      "note": "CrypNuevo đỉnh range",
+      "added": false
+    }
+  ],
+  "x_last_sunday_id": "2134817427393237076",
+  "x_last_check_ts": 1797816651,
   "ff_events": [
     {
       "title": "Core PCE Price Index m/m",
