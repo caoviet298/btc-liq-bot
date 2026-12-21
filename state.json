@@ -1,6 +1,6 @@
 {
-  "last_update_id": 179775962,
-  "next_id": 12,
+  "last_update_id": 179775963,
+  "next_id": 16,
   "zones": [
     {
       "id": 3,
@@ -85,42 +85,68 @@
       "choch_level": 44475.8,
       "ref_extreme": 43656.6,
       "ref_extreme_time": 1797317100000
-    }
-  ],
-  "pending_suggestions": [
+    },
     {
+      "id": 12,
       "kind": "LIQ",
       "side": "short",
       "low": 47500.0,
       "high": 49500.0,
+      "tf": "4H",
       "note": "CrypNuevo cụm thanh lý",
-      "added": false
+      "status": "WAITING",
+      "swept_at": null,
+      "choch_level": null,
+      "ref_extreme": null,
+      "ref_extreme_time": null
     },
     {
+      "id": 13,
       "kind": "POI",
       "side": "long",
-      "low": 44000.0,
-      "high": 44000.0,
+      "poi_level": 44000.0,
+      "low": 43912.0,
+      "high": 44088.0,
+      "tf": "4H",
       "note": "CrypNuevo OI hỗ trợ",
-      "added": false
+      "status": "WAITING",
+      "swept_at": null,
+      "choch_level": null,
+      "ref_extreme": null,
+      "ref_extreme_time": null
     },
     {
+      "id": 14,
       "kind": "POI",
       "side": "long",
-      "low": 42300.0,
-      "high": 42300.0,
+      "poi_level": 42300.0,
+      "low": 42215.4,
+      "high": 42384.6,
+      "tf": "4H",
       "note": "CrypNuevo cụm thanh lý",
-      "added": false
+      "status": "WAITING",
+      "swept_at": null,
+      "choch_level": null,
+      "ref_extreme": null,
+      "ref_extreme_time": null
     },
     {
+      "id": 15,
       "kind": "POI",
       "side": "short",
-      "low": 51000.0,
-      "high": 51000.0,
+      "poi_level": 51000.0,
+      "low": 50898.0,
+      "high": 51102.0,
+      "tf": "4H",
       "note": "CrypNuevo đỉnh range",
-      "added": false
+      "status": "WAITING",
+      "swept_at": null,
+      "choch_level": null,
+      "ref_extreme": null,
+      "ref_extreme_time": null
     }
   ],
+  "pending_suggestions": [],
   "x_last_sunday_id": "2134817427393237076",
   "x_last_check_ts": 1797816651,
   "ff_events": [
