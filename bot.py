@@ -863,7 +863,7 @@ def process_telegram_commands(state):
              (z for z in state["zones"] if z.get("kind", "LIQ") == "LIQ"),
              key=lambda z: (z["low"], z["high"], z["id"]),
          )
-         poi_zones = sorted(
+            poi_zones = sorted(
              (z for z in state["zones"] if z.get("kind") == "POI"),
              key=lambda z: (
                  z["poi_level"] if z.get("poi_level") is not None else z["low"],
