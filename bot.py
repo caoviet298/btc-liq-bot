@@ -859,8 +859,17 @@ def process_telegram_commands(state):
                 "CONFIRMED": "✅ Đã xác nhận CHoCH",
                 "INVALIDATED": "❌ Đã phá vỡ / Hủy vùng",
             }
-            liq_zones = [z for z in state["zones"] if z.get("kind", "LIQ") == "LIQ"]
-            poi_zones = [z for z in state["zones"] if z.get("kind") == "POI"]
+            liq_zones = sorted(
+             (z for z in state["zones"] if z.get("kind", "LIQ") == "LIQ"),
+             key=lambda z: (z["low"], z["high"], z["id"]),
+         )
+         poi_zones = sorted(
+             (z for z in state["zones"] if z.get("kind") == "POI"),
+             key=lambda z: (
+                 z["poi_level"] if z.get("poi_level") is not None else z["low"],
+                 z["id"],
+             ),
+         )
 
             def format_extra(z):
                 parts_txt = []
