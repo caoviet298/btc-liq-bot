@@ -1,5 +1,5 @@
 {
-  "last_update_id": 179775966,
+  "last_update_id": 179775967,
   "next_id": 16,
   "zones": [
     {
@@ -84,21 +84,6 @@
       "choch_level": 44979.0,
       "ref_extreme": 47575.0,
       "ref_extreme_time": 1797973200000
-    },
-    {
-      "id": 13,
-      "kind": "POI",
-      "side": "long",
-      "poi_level": 44000.0,
-      "low": 43912.0,
-      "high": 44088.0,
-      "tf": "4H",
-      "note": "CrypNuevo OI hỗ trợ",
-      "status": "WAITING",
-      "swept_at": null,
-      "choch_level": null,
-      "ref_extreme": null,
-      "ref_extreme_time": null
     },
     {
       "id": 14,
