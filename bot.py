@@ -189,8 +189,10 @@ def get_current_btc_price():
 def find_initial_structure_choch(closed_candles, sweep_candle, side):
     """
     Tìm mốc CHoCH ban đầu theo đúng cấu trúc SMC:
-    - Canh LONG: Đỉnh hồi cao nhất đã tạo ra đáy mới gần nhất (có nến trắng hồi trước khi phá đáy).
-    - Canh SHORT: Đáy hồi thấp nhất đã tạo ra đỉnh mới gần nhất (có nến đen hồi trước khi phá đỉnh).
+    - Canh SHORT: Bắt buộc có nến ĐEN (close < open) tạo nhịp hồi trước khi phá đỉnh mới
+      -> lấy đáy thấp nhất tính từ nến đen đó.
+    - Canh LONG: Bắt buộc có nến TRẮNG (close > open) tạo nhịp hồi trước khi phá đáy mới
+      -> lấy đỉnh cao nhất tính từ nến trắng đó.
     """
     window = list(closed_candles[-48:])
     if not window:
@@ -214,13 +216,15 @@ def find_initial_structure_choch(closed_candles, sweep_candle, side):
             for i in range(start_idx + 1, len(window)):
                 c = window[i]
                 if c["low"] < ref_low:
-                    if i > ref_idx + 1:
-                        pullback_slice = window[ref_idx + 1 : i]
-                        if any(x["close"] > x["open"] for x in pullback_slice):
-                            highs = [x["high"] for x in pullback_slice]
-                            if c["close"] < c["open"]:
-                                highs.append(c["high"])
-                            choch = max(highs)
+                    pb_idx = next(
+                        (k for k in range(ref_idx, i) if window[k]["close"] > window[k]["open"]),
+                        None,
+                    )
+                    if pb_idx is not None:
+                        highs = [window[k]["high"] for k in range(pb_idx, i)]
+                        if c["close"] < c["open"]:
+                            highs.append(c["high"])
+                        choch = max(highs)
                     ref_low = c["low"]
                     ref_idx = i
 
@@ -241,13 +245,15 @@ def find_initial_structure_choch(closed_candles, sweep_candle, side):
             for i in range(start_idx + 1, len(window)):
                 c = window[i]
                 if c["high"] > ref_high:
-                    if i > ref_idx + 1:
-                        pullback_slice = window[ref_idx + 1 : i]
-                        if any(x["close"] < x["open"] for x in pullback_slice):
-                            lows = [x["low"] for x in pullback_slice]
-                            if c["close"] > c["open"]:
-                                lows.append(c["low"])
-                            choch = min(lows)
+                    pb_idx = next(
+                        (k for k in range(ref_idx, i) if window[k]["close"] < window[k]["open"]),
+                        None,
+                    )
+                    if pb_idx is not None:
+                        lows = [window[k]["low"] for k in range(pb_idx, i)]
+                        if c["close"] > c["open"]:
+                            lows.append(c["low"])
+                        choch = min(lows)
                     ref_high = c["high"]
                     ref_idx = i
 
@@ -272,11 +278,12 @@ def find_initial_structure_choch(closed_candles, sweep_candle, side):
 
 def update_smc_structure(z, closed_candles, live_candle):
     """
-    Chỉ dời mốc CHoCH khi nến 15m đóng cửa phá tạo ĐỈNH/ĐÁY MỚI sau 1 nhịp hồi có nến ngược màu:
-    - LONG: Giá có nhịp hồi (ít nhất 1 nến trắng) rồi phá tạo ĐÁY MỚI (< ref_extreme)
-      -> dời CHoCH xuống đỉnh cao nhất của nhịp hồi đó.
-    - SHORT: Giá có nhịp hồi (ít nhất 1 nến đen) rồi phá tạo ĐỈNH MỚI (> ref_extreme)
-      -> dời CHoCH lên đáy thấp nhất của nhịp hồi đó.
+    Chỉ dời mốc CHoCH khi phá tạo ĐỈNH/ĐÁY MỚI sau nhịp hồi có nến ngược màu:
+    - SHORT: Phải có ít nhất 1 nến ĐEN (close < open) trong đoạn từ mốc đỉnh cũ trở đi
+      (bao gồm cả trường hợp chính cây nến đen vừa quét đỉnh trước rồi rút xuống).
+      Nếu chỉ có nến trắng -> KHÔNG dời CHoCH.
+    - LONG: Phải có ít nhất 1 nến TRẮNG (close > open) trong đoạn từ mốc đáy cũ trở đi.
+      Nếu chỉ có nến đen -> KHÔNG dời CHoCH.
     """
     old_choch = z.get("choch_level")
     side = z["side"]
@@ -315,10 +322,13 @@ def update_smc_structure(z, closed_candles, live_candle):
             continue
 
         if side == "short" and c["high"] > z["ref_extreme"]:
-            if ref_idx != -1 and i > ref_idx + 1:
-                pullback_slice = closed_candles[ref_idx + 1 : i]
-                if any(x["close"] < x["open"] for x in pullback_slice):
-                    lows = [x["low"] for x in pullback_slice]
+            if ref_idx != -1:
+                pb_idx = next(
+                    (k for k in range(ref_idx, i) if closed_candles[k]["close"] < closed_candles[k]["open"]),
+                    None,
+                )
+                if pb_idx is not None:
+                    lows = [closed_candles[k]["low"] for k in range(pb_idx, i)]
                     if c["close"] > c["open"]:
                         lows.append(c["low"])
                     z["choch_level"] = min(lows)
@@ -327,10 +337,13 @@ def update_smc_structure(z, closed_candles, live_candle):
             ref_idx = i
 
         elif side == "long" and c["low"] < z["ref_extreme"]:
-            if ref_idx != -1 and i > ref_idx + 1:
-                pullback_slice = closed_candles[ref_idx + 1 : i]
-                if any(x["close"] > x["open"] for x in pullback_slice):
-                    highs = [x["high"] for x in pullback_slice]
+            if ref_idx != -1:
+                pb_idx = next(
+                    (k for k in range(ref_idx, i) if closed_candles[k]["close"] > closed_candles[k]["open"]),
+                    None,
+                )
+                if pb_idx is not None:
+                    highs = [closed_candles[k]["high"] for k in range(pb_idx, i)]
                     if c["close"] < c["open"]:
                         highs.append(c["high"])
                     z["choch_level"] = max(highs)
@@ -860,16 +873,16 @@ def process_telegram_commands(state):
                 "INVALIDATED": "❌ Đã phá vỡ / Hủy vùng",
             }
             liq_zones = sorted(
-             (z for z in state["zones"] if z.get("kind", "LIQ") == "LIQ"),
-             key=lambda z: (z["low"], z["high"], z["id"]),
-         )
+                [z for z in state["zones"] if z.get("kind", "LIQ") == "LIQ"],
+                key=lambda z: (z["low"], z["high"], z["id"]),
+            )
             poi_zones = sorted(
-             (z for z in state["zones"] if z.get("kind") == "POI"),
-             key=lambda z: (
-                 z["poi_level"] if z.get("poi_level") is not None else z["low"],
-                 z["id"],
-             ),
-         )
+                [z for z in state["zones"] if z.get("kind") == "POI"],
+                key=lambda z: (
+                    z["poi_level"] if z.get("poi_level") is not None else z["low"],
+                    z["id"],
+                ),
+            )
 
             def format_extra(z):
                 parts_txt = []
@@ -1054,7 +1067,7 @@ def check_market(state):
                     f"• Tự hủy nếu đóng 15m {'trên' if z['side'] == 'short' else 'dưới'}: <b>{inv_lv:,.1f}</b>"
                 )
 
-        # TẦNG 2: Chỉ dời CHoCH khi giá phá tạo đỉnh/đáy 15m mới và kiểm tra xác nhận đảo chiều
+        # TẦNG 2: Chỉ dời CHoCH khi giá phá tạo đỉnh/đáy 15m mới sau nến ngược màu và kiểm tra đảo chiều
         if z["status"] == "SWEPT":
             choch_changed, old_choch = update_smc_structure(z, closed_candles, live_candle)
 
