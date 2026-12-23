@@ -86,14 +86,78 @@ def get_weekly_events(session, state, force=False):
     return state["ff_events"]
 
 
-def _format_high_event_line(e):
+def _get_btc_impact_hint(title, has_forecast=True):
+    """Suy ra chiều biến động lý thuyết của BTC theo từng nhóm tin đỏ USD (dùng HTML entities chuẩn Telegram)."""
+    t = (title or "").lower()
+
+    # 1. Phát biểu / Biên bản / Tuyên bố (định tính)
+    qualitative_kw = (
+        "speaks",
+        "speech",
+        "statement",
+        "press conference",
+        "minutes",
+        "testifies",
+        "projections",
+        "symposium",
+        "remarks",
+    )
+    if any(k in t for k in qualitative_kw):
+        return "BTC: Diều hâu ➔ Giảm 📉 | Bồ câu ➔ Tăng 📈"
+
+    # 2. Thất nghiệp (Thực tế > Dự báo = kinh tế hạ nhiệt / USD giảm = BTC thường tăng)
+    inverse_usd_kw = ("unemployment", "jobless")
+    if any(k in t for k in inverse_usd_kw):
+        return "BTC: &gt; Dự báo ➔ Tăng 📈 | &lt; Dự báo ➔ Giảm 📉"
+
+    # 3. Lạm phát & Lãi suất (Thực tế > Dự báo = Fed cứng rắn / USD mạnh = BTC thường giảm)
+    inflation_rate_kw = (
+        "cpi",
+        "pce",
+        "ppi",
+        "inflation",
+        "federal funds rate",
+        "interest rate",
+        "hourly earnings",
+        "employment cost",
+    )
+    if any(k in t for k in inflation_rate_kw):
+        return "BTC: &gt; Dự báo ➔ Giảm 📉 | &lt; Dự báo ➔ Tăng 📈"
+
+    # 4. Tăng trưởng & Việc làm (nghịch USD theo lý thuyết nhưng dễ giật 2 đầu)
+    growth_jobs_kw = (
+        "gdp",
+        "non-farm",
+        "adp",
+        "jolts",
+        "retail sales",
+        "pmi",
+        "consumer confidence",
+        "consumer sentiment",
+        "durable goods",
+        "home sales",
+        "empire state",
+        "philly fed",
+    )
+    if any(k in t for k in growth_jobs_kw):
+        return "BTC: &gt; Dự báo ➔ Giảm 📉 | &lt; Dự báo ➔ Tăng 📈 (dễ giật 2 đầu)"
+
+    if not has_forecast:
+        return "BTC: Biến động mạnh theo nội dung / số liệu công bố"
+
+    # Mặc định theo chuẩn Forex Factory (> Dự báo = tốt cho USD = áp lực giảm lên BTC)
+    return "BTC: &gt; Dự báo ➔ Giảm 📉 | &lt; Dự báo ➔ Tăng 📈"
+
+
+def _format_high_event_line(e, sub_indent="     "):
     meta = []
     if e.get("forecast"):
         meta.append(f"Dự báo: {html.escape(e['forecast'])}")
     if e.get("previous"):
         meta.append(f"Kỳ trước: {html.escape(e['previous'])}")
     meta_txt = f" <i>({' | '.join(meta)})</i>" if meta else ""
-    return f"🔴 <b>{html.escape(e['title'])}</b>{meta_txt}"
+    hint = _get_btc_impact_hint(e.get("title"), has_forecast=bool(e.get("forecast")))
+    return f"🔴 <b>{html.escape(e['title'])}</b>{meta_txt}\n{sub_indent}↳ <i>{hint}</i>"
 
 
 def _group_by_ts(events):
@@ -152,7 +216,7 @@ def check_forex_factory_news(session, state, send_tg):
                     end_avoid = (dt_vn + timedelta(minutes=DANGER_WINDOW_MINUTES)).strftime("%H:%M")
                     lines.append(f"⏰ <b>{dt_vn.strftime('%H:%M')}</b> (Né trade: {start_avoid} – {end_avoid})")
                     for e in group:
-                        lines.append(f"   • {_format_high_event_line(e)}")
+                        lines.append(f"   • {_format_high_event_line(e, sub_indent='     ')}")
 
             send_tg("\n".join(lines))
 
@@ -169,7 +233,7 @@ def check_forex_factory_news(session, state, send_tg):
                 f"⏰ Thời gian công bố: <b>{dt_vn.strftime('%H:%M')}</b> (còn khoảng <b>{max(1, round(mins_left))} phút</b>)\n",
             ]
             for e in group:
-                lines.append(f"• {_format_high_event_line(e)}")
+                lines.append(f"• {_format_high_event_line(e, sub_indent='  ')}")
             lines.append(
                 f"\n⛔ <b>Khuyến nghị:</b> Hạn chế mở lệnh mới, cân nhắc quản lý SL/đòn bẩy cho tới sau <b>{resume_vn}</b>."
             )
@@ -258,6 +322,6 @@ def handle_news_command(session, state, send_tg):
             dt_vn = datetime.fromtimestamp(ts, VN_TZ)
             lines.append(f"⏰ <b>{dt_vn.strftime('%H:%M')}</b>")
             for e in group:
-                lines.append(f"   • {_format_high_event_line(e)}")
+                lines.append(f"   • {_format_high_event_line(e, sub_indent='     ')}")
 
     send_tg("\n".join(lines))
