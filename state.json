@@ -107,31 +107,23 @@
   "x_last_check_ts": 1797837934,
   "ff_events": [
     {
-      "title": "Core PCE Price Index m/m",
+      "title": "FOMC Meeting Minutes",
       "country": "USD",
       "impact": "High",
-      "ts": 1798032600,
-      "forecast": "0.2%",
-      "previous": "0.3%"
-    },
-    {
-      "title": "Final GDP q/q",
-      "country": "USD",
-      "impact": "High",
-      "ts": 1798032600,
-      "forecast": "4.3%",
-      "previous": "4.3%"
+      "ts": 1798657200,
+      "forecast": "",
+      "previous": ""
     },
     {
       "title": "Bank Holiday",
       "country": "USD",
       "impact": "Holiday",
-      "ts": 1798203600,
+      "ts": 1798808400,
       "forecast": "",
       "previous": ""
     }
   ],
-  "ff_cache_ts": 1798337750,
+  "ff_cache_ts": 1798359629,
   "ff_cache_v": 2,
   "ff_notified": {
     "pre_1798032600": 1798030525,
