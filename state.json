@@ -1,16 +1,16 @@
 {
-  "last_update_id": 179775970,
-  "next_id": 16,
+  "last_update_id": 179775971,
+  "next_id": 18,
   "zones": [
     {
       "id": 3,
       "kind": "POI",
       "side": "short",
       "poi_level": 55029.4,
-      "low": 54919.3,
+      "low": 54890.0,
       "high": 55139.5,
       "tf": "4H",
-      "note": "",
+      "note": "CrypNuevo 1D50EMA mục tiêu (55,000.0)",
       "status": "WAITING",
       "swept_at": null,
       "choch_level": null
@@ -64,7 +64,7 @@
       "low": 51896.0,
       "high": 52104.0,
       "tf": "4H",
-      "note": "CrypNuevo OI kháng cự",
+      "note": "CrypNuevo OI kháng cự | CrypNuevo kháng cự range",
       "status": "WAITING",
       "swept_at": null,
       "choch_level": null,
@@ -100,42 +100,39 @@
       "choch_level": null,
       "ref_extreme": null,
       "ref_extreme_time": null
-    }
-  ],
-  "pending_suggestions": [
+    },
     {
+      "id": 16,
       "kind": "POI",
       "side": "short",
-      "low": 51400.0,
-      "high": 51400.0,
+      "poi_level": 51400.0,
+      "low": 51297.2,
+      "high": 51502.8,
+      "tf": "4H",
       "note": "CrypNuevo HTF thanh lý cao",
-      "added": false
+      "status": "WAITING",
+      "swept_at": null,
+      "choch_level": null,
+      "ref_extreme": null,
+      "ref_extreme_time": null
     },
     {
-      "kind": "POI",
-      "side": "short",
-      "low": 52000.0,
-      "high": 52000.0,
-      "note": "CrypNuevo kháng cự range",
-      "added": false
-    },
-    {
-      "kind": "POI",
-      "side": "short",
-      "low": 55000.0,
-      "high": 55000.0,
-      "note": "CrypNuevo 1D50EMA mục tiêu",
-      "added": false
-    },
-    {
+      "id": 17,
       "kind": "POI",
       "side": "long",
-      "low": 46500.0,
-      "high": 46500.0,
+      "poi_level": 46500.0,
+      "low": 46407.0,
+      "high": 46593.0,
+      "tf": "4H",
       "note": "CrypNuevo OI hỗ trợ mid-range",
-      "added": false
+      "status": "WAITING",
+      "swept_at": null,
+      "choch_level": null,
+      "ref_extreme": null,
+      "ref_extreme_time": null
     }
   ],
+  "pending_suggestions": [],
   "x_last_sunday_id": "2137281526786380161",
   "x_last_check_ts": 1798411541,
   "ff_events": [
