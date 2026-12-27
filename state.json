@@ -102,9 +102,18 @@
       "ref_extreme_time": null
     }
   ],
-  "pending_suggestions": [],
-  "x_last_sunday_id": "2134817427393237076",
-  "x_last_check_ts": 1797837934,
+  "pending_suggestions": [
+    {
+      "kind": "POI",
+      "side": "long",
+      "low": 44000.0,
+      "high": 44000.0,
+      "note": "CrypNuevo OI hỗ trợ",
+      "added": false
+    }
+  ],
+  "x_last_sunday_id": "2136531893210239174",
+  "x_last_check_ts": 1798369241,
   "ff_events": [
     {
       "title": "FOMC Meeting Minutes",
