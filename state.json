@@ -1,5 +1,5 @@
 {
-  "last_update_id": 179775969,
+  "last_update_id": 179775970,
   "next_id": 16,
   "zones": [
     {
@@ -102,16 +102,7 @@
       "ref_extreme_time": null
     }
   ],
-  "pending_suggestions": [
-    {
-      "kind": "POI",
-      "side": "long",
-      "low": 44000.0,
-      "high": 44000.0,
-      "note": "CrypNuevo OI hỗ trợ",
-      "added": false
-    }
-  ],
+  "pending_suggestions": [],
   "x_last_sunday_id": "2136531893210239174",
   "x_last_check_ts": 1798369241,
   "ff_events": [
