@@ -1,6 +1,6 @@
 {
-  "last_update_id": 179775974,
-  "next_id": 18,
+  "last_update_id": 179775976,
+  "next_id": 20,
   "zones": [
     {
       "id": 3,
@@ -125,6 +125,34 @@
       "high": 46593.0,
       "tf": "4H",
       "note": "CrypNuevo OI hỗ trợ mid-range",
+      "status": "WAITING",
+      "swept_at": null,
+      "choch_level": null,
+      "ref_extreme": null,
+      "ref_extreme_time": null
+    },
+    {
+      "id": 18,
+      "kind": "LIQ",
+      "side": "long",
+      "low": 47428.8,
+      "high": 47571.2,
+      "tf": "4H",
+      "note": "",
+      "status": "WAITING",
+      "swept_at": null,
+      "choch_level": null,
+      "ref_extreme": null,
+      "ref_extreme_time": null
+    },
+    {
+      "id": 19,
+      "kind": "LIQ",
+      "side": "short",
+      "low": 51322.9,
+      "high": 51477.1,
+      "tf": "4H",
+      "note": "",
       "status": "WAITING",
       "swept_at": null,
       "choch_level": null,
