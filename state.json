@@ -110,11 +110,11 @@
       "high": 51502.8,
       "tf": "4H",
       "note": "CrypNuevo HTF thanh lý cao",
-      "status": "WAITING",
-      "swept_at": null,
-      "choch_level": null,
-      "ref_extreme": null,
-      "ref_extreme_time": null
+      "status": "SWEPT",
+      "swept_at": 1798678800000,
+      "choch_level": 49948.0,
+      "ref_extreme": 51750.0,
+      "ref_extreme_time": 1798678800000
     },
     {
       "id": 17,
@@ -153,11 +153,11 @@
       "high": 51477.1,
       "tf": "4H",
       "note": "",
-      "status": "WAITING",
-      "swept_at": null,
-      "choch_level": null,
-      "ref_extreme": null,
-      "ref_extreme_time": null
+      "status": "SWEPT",
+      "swept_at": 1798678800000,
+      "choch_level": 49948.0,
+      "ref_extreme": 51750.0,
+      "ref_extreme_time": 1798678800000
     }
   ],
   "pending_suggestions": [],
