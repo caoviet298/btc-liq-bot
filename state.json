@@ -98,8 +98,8 @@
       "status": "SWEPT",
       "swept_at": 1798676100000,
       "choch_level": 49948.0,
-      "ref_extreme": 50940.0,
-      "ref_extreme_time": 1798676100000
+      "ref_extreme": 51200.0,
+      "ref_extreme_time": 1798677000000
     },
     {
       "id": 16,
