@@ -100,20 +100,6 @@
       "choch_level": null,
       "ref_extreme": null,
       "ref_extreme_time": null
-    },
-    {
-      "id": 18,
-      "kind": "LIQ",
-      "side": "long",
-      "low": 47428.8,
-      "high": 47571.2,
-      "tf": "4H",
-      "note": "",
-      "status": "SWEPT",
-      "swept_at": 1798839000000,
-      "choch_level": 47960.0,
-      "ref_extreme": 47093.0,
-      "ref_extreme_time": 1798842600000
     }
   ],
   "pending_suggestions": [],
