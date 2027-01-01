@@ -109,11 +109,11 @@
       "high": 47571.2,
       "tf": "4H",
       "note": "",
-      "status": "WAITING",
-      "swept_at": null,
-      "choch_level": null,
-      "ref_extreme": null,
-      "ref_extreme_time": null
+      "status": "SWEPT",
+      "swept_at": 1798839000000,
+      "choch_level": 49376.0,
+      "ref_extreme": 47434.0,
+      "ref_extreme_time": 1798839000000
     }
   ],
   "pending_suggestions": [],
