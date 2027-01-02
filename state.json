@@ -95,11 +95,11 @@
       "high": 46593.0,
       "tf": "4H",
       "note": "CrypNuevo OI hỗ trợ mid-range",
-      "status": "WAITING",
-      "swept_at": null,
-      "choch_level": null,
-      "ref_extreme": null,
-      "ref_extreme_time": null
+      "status": "SWEPT",
+      "swept_at": 1798848900000,
+      "choch_level": 47422.0,
+      "ref_extreme": 46398.0,
+      "ref_extreme_time": 1798848900000
     }
   ],
   "pending_suggestions": [],
